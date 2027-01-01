@@ -68,9 +68,38 @@ fn answer_motion(rig: &mut Rig, session: &mut MotionSession) {
 }
 
 fn answer_until_skill(rig: &mut Rig, session: &mut MotionSession) -> bool {
+    answer_steps(rig, session, &mut 0)
+}
+
+fn answer_steps(rig: &mut Rig, session: &mut MotionSession, refuse_stops: &mut u8) -> bool {
     while let Ok(command) = rig.sent.try_recv() {
         let step = match command {
             ClientCommand::Skill(_) => return true,
+            ClientCommand::Motion(eq_client_core::stamp::Stamped {
+                stamp,
+                command: MotionCommand::AtRest { position },
+            }) => {
+                use eq_network_game::movement::{MovementMode, MovementRequest};
+                let request = MovementRequest::new(MovementMode::Forward, position).unasked();
+                if !session.is_trailing_stop(stamp.on(&request)) {
+                    continue;
+                }
+                let refused = if *refuse_stops > 0 {
+                    *refuse_stops -= 1;
+                    Some("stop refused".into())
+                } else {
+                    session
+                        .send_move_sample(stamp.on(&request), rig.now, |_| Ok(()))
+                        .unwrap();
+                    None
+                };
+                rig.receive(ClientEvent::World(motion(MotionAnswer::Sent {
+                    created: stamp.created,
+                    position: session.position(),
+                    refused,
+                })));
+                continue;
+            }
             ClientCommand::Step(step) => step,
             ClientCommand::Combat(_) | ClientCommand::Motion(_) => continue,
             other => panic!("unexpected command in motion: {other:?}"),
@@ -78,6 +107,16 @@ fn answer_until_skill(rig: &mut Rig, session: &mut MotionSession) -> bool {
         let StepCommand::Ground { request, state } = step.command else {
             panic!("expected a ground step");
         };
+        if *refuse_stops > 0 && !state.held() && state.velocity().iter().all(|speed| *speed == 0.) {
+            assert!(session.travel_pending());
+            *refuse_stops -= 1;
+            rig.receive(ClientEvent::World(motion(MotionAnswer::Sent {
+                created: step.stamp.created,
+                position: session.position(),
+                refused: Some("stop refused".into()),
+            })));
+            continue;
+        }
         let mode = request.mode;
         let result = session
             .try_send_ground_sample(step.stamp.on(request).as_ref(), state, rig.now, |_| Ok(()))
@@ -96,6 +135,43 @@ fn answer_until_skill(rig: &mut Rig, session: &mut MotionSession) -> bool {
     }
     session.tick_sample(rig.now, |_| Ok(())).unwrap();
     false
+}
+
+#[test]
+fn an_idle_agent_retries_a_refused_stop_until_the_session_stands_still() {
+    for frame in [16, 50, 95].map(Duration::from_millis) {
+        let (mut rig, mut cache, mut session) = run_to_deadline(frame);
+        let start = rig.now;
+        rig.host.until = Some(start + Duration::from_secs(90));
+        let mut left = 2;
+        let mut decision = start;
+        // Allow the body to coast, two refused stops and Titanium's full update tick.
+        let end =
+            start + Duration::from_millis(1500) + eq_network_game::movement::TITANIUM_UPDATE_TICK;
+        while rig.now + frame <= end {
+            rig.now += frame;
+            rig.host.motion.test_clock(rig.now);
+            rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+            if rig.now >= decision {
+                let row = rig.host.decide(rig.now, None, &mut rig.output).unwrap();
+                let reply = AgentActionReply {
+                    agent_id: row.agent_id,
+                    session_id: row.session_id,
+                    control_epoch: row.control_epoch,
+                    tick_id: row.tick_id,
+                    policy_version: 1,
+                    intent: AgentIntent::default(),
+                };
+                assert!(rig.host.apply_reply(rig.now, reply, &mut rig.output));
+                decision = rig.now + Duration::from_millis(100);
+            }
+            rig.host.advance(rig.now);
+            assert!(!answer_steps(&mut rig, &mut session, &mut left));
+        }
+        assert_eq!(left, 0, "stop was not retried at {frame:?}");
+        assert!(!session.stop_pending(), "still moving at {frame:?}");
+        assert!(rig.host.motion.at_rest());
+    }
 }
 
 #[test]

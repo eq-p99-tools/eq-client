@@ -407,6 +407,8 @@ pub struct CarrierControls {
 pub struct SampleControls {
     /// The sample that waits for its answer.
     pub pending: Option<Pending>,
+    /// Cadence of local rest observations only. The worker owns stop state.
+    pub last_rest: Option<Instant>,
     /// When a sample was last accepted.
     pub last_accepted: Instant,
     /// Whether the body was moving at the last sample.
@@ -448,6 +450,7 @@ impl Default for SampleControls {
     fn default() -> Self {
         Self {
             pending: None,
+            last_rest: None,
             last_accepted: Instant::now(),
             moving: false,
             sent_span: 0.1,
@@ -1425,6 +1428,7 @@ impl Controls {
             sample: SampleControls {
                 last_sent: self.sample.last_sent,
                 told: self.sample.told,
+                last_rest: self.sample.last_rest,
                 last_answer: self.sample.last_answer,
                 placement: self.sample.placement,
                 // A grant or correction resets prediction, but the same
@@ -3146,6 +3150,94 @@ fn phases(reads: &InputReads, writes: &mut InputWrites) {
     travel(reads, writes, &entered, &settled);
     placement::finish(writes.controls);
     stride::report(reads, writes, &entered, &settled);
+    observe_rest(reads, writes, &settled);
+}
+
+/// The worker checks exact equality. Keep the body's representation of
+/// equivalent headings, but let the worker see a genuine facing mismatch.
+fn rest_heading(body: f32, steering: f32) -> f32 {
+    if arc(steering, body) == 0. {
+        body
+    } else {
+        steering
+    }
+}
+
+/// Report the body's own state, independently of which owner last moved it.
+/// Neither a full queue nor a worker refusal consumes a pending stop.
+fn observe_rest(reads: &InputReads, writes: &mut InputWrites, settled: &ready::Ready) {
+    let controls = &mut *writes.controls;
+    let now = settled.now;
+    let too_soon =
+        |at| now.saturating_duration_since(at) < eq_client_core::movement::MIN_SAMPLE_INTERVAL;
+    if controls.sample.last_rest.is_some_and(too_soon)
+        || controls.sample.told.is_some_and(too_soon)
+        || controls.ground.last_posted.is_some_and(too_soon)
+        || too_soon(controls.sample.last_accepted)
+        || controls.choices.movement_options.fly
+        || matches!(
+            controls.sample.held,
+            Some(Held::PlacementBlocked | Held::NoBody | Held::Withdrawn)
+        )
+        || !reads.keys.pressed.is_empty()
+        || reads.keys.board.holding(reads.keys.scripted).requested()
+        || !controls.choices.latched().is_empty()
+        || controls.steering.is_some_and(Steering::active)
+        || writes.applied.forward != 0.
+        || writes.applied.strafe != 0.
+        || settled.swimming
+        || controls.water.floor_swim.pending()
+        || controls.carrier.riding.is_some()
+        || controls.carrier.boat.is_some()
+        || controls.carrier.boat_pending.is_some()
+        || controls.vertical.jump.is_some()
+        || controls.vertical.crouch.is_some()
+        || controls
+            .vertical
+            .airborne
+            .as_ref()
+            .is_some_and(|air| air.peak().is_some() || air.velocity() != 0.)
+        || controls.turn.turn_held.is_some()
+        || controls.turn.mouse_turn != 0.
+        || controls.turn.released_turn != 0.
+        || settled.mouse_aim.is_some_and(|turn| turn != 0.)
+        || writes.sent_facing.is_some()
+    {
+        return;
+    }
+    let world = reads.online.world();
+    let Some(player) = world.player() else { return };
+    let mut position = if let Some(stride) = &controls.stride {
+        if !stride.stationary() {
+            return;
+        }
+        stride.place
+    } else if let Some(frame) = controls.ground.current {
+        if frame.motion.velocity() != Vec3::ZERO || frame.carrier.is_some() || frame.state.held() {
+            return;
+        }
+        frame.position
+    } else {
+        if controls.sample.pending.is_some() || controls.sample.pace != Vec3::ZERO {
+            return;
+        }
+        player.position
+    };
+    position.heading = rest_heading(position.heading, controls.steering_heading(player.position));
+    let Some(session_id) = world.session_id() else {
+        return;
+    };
+    controls.sample.last_rest = Some(now);
+    writes.outbox.tell(
+        world,
+        ClientCommand::Motion(
+            Stamp {
+                session_id,
+                created: now,
+            }
+            .on(MotionCommand::AtRest { position }),
+        ),
+    );
 }
 
 /// The phases that move the player.

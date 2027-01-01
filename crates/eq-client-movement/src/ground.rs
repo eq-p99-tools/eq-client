@@ -238,7 +238,7 @@ pub struct Control {
     accepted: Option<Frame>,
     accepted_heading: AcceptedHeading,
     sent: VecDeque<Sent>,
-    last_posted: Option<Instant>,
+    pub(super) last_posted: Option<Instant>,
     /// The position a refused or changed result gives back, until the
     /// controller takes it.
     pub restore: Option<WorldPosition>,

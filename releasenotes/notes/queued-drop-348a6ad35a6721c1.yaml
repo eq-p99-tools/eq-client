@@ -1,0 +1,2 @@
+fixes:
+  - "You can drop the item on your cursor while other items wait behind it. The next item then appears on your cursor."
