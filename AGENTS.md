@@ -187,7 +187,9 @@ cargo +1.99.0 test -p eq-client-movement --locked
 ```
 
 `pwsh -NoProfile -File contrib/check.ps1 -Test` runs the same list on any system
-with PowerShell 7. The pre-push hook in `.githooks` needs PowerShell too.
+with PowerShell 7. When `tools/agent-trainer` changed, it also runs that folder's
+`ruff` and its tests without a GPU, which needs `uv`. The pre-push hook in
+`.githooks` needs PowerShell too.
 
 While you work, run only the crates you changed and
 `cargo +1.99.0 test -p eq-client-assets --tests --locked`, which holds most of the
