@@ -20,7 +20,6 @@ const PERSON_CROSSING: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
-    AtWatch,
     Low,
     Ready,
     Check,
@@ -32,6 +31,7 @@ enum Kind {
     Zoned,
     Tanking,
     Pulling,
+    AtWatch,
 }
 
 struct Phrase {

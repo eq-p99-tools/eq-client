@@ -200,7 +200,7 @@ impl Enemies {
             // Carried positions change every frame even with no new report.
             // A moving threat cannot demonstrate quiet past its last update.
             let report = actor.motion_report();
-            if report.forward != 0. || report.velocity != [0.; 3] {
+            if report.forward != 0. || report.velocity.iter().any(|&v| v != 0.) {
                 enemies.through = Some(enemies.through.map_or(report.at, |t| t.min(report.at)));
             }
         }
@@ -221,9 +221,6 @@ impl Watch {
         let enemies = Enemies::visible(host, plan, world, now, &self.hostile);
         let previous = std::mem::take(&mut self.members);
         for row in roster {
-            if !host.waits_for_recovery(plan, &row.name) {
-                continue;
-            }
             let Some(key) = row.spawn_id.zip(row.revision) else {
                 continue;
             };
@@ -234,7 +231,8 @@ impl Watch {
                 continue;
             }
             let camp = plan.sees_at_camp(member.reported_position());
-            // A companion attacked on approach or at the watch counts too.
+            // Anyone in the group can be seen fighting, a person who is
+            // not essential too. Only a reply is asked of fewer members.
             let mut contact = previous.get(&key).copied().unwrap_or_default();
             let falling = contact
                 .hp
@@ -253,17 +251,18 @@ impl Watch {
             contact.camp = camp;
             self.members.insert(key, contact);
         }
-        let fighters = self
-            .members
-            .values()
-            .filter(|c| {
+        // A fight on the way or at the watch is no quiet, but it holds
+        // nothing at camp for another member to join.
+        let fighting = || {
+            self.members.values().filter(|c| {
                 c.fight
                     .is_some_and(|at| now.saturating_duration_since(at) < QUIET)
             })
-            .count();
-        if fighters >= 2 {
+        };
+        if fighting().filter(|c| c.camp).count() >= 2 {
             return true;
         }
+        let engaged = fighting().next().is_some();
 
         let occupied = self.members.values().any(|c| c.camp);
         if !occupied || enemies.inside || self.members.values().any(|c| c.camp && c.hp.is_none()) {
@@ -282,7 +281,7 @@ impl Watch {
                 *since = (*since).max(at);
             }
         }
-        if fighters != 0 {
+        if engaged {
             return false;
         }
         if occupied {

@@ -8,6 +8,8 @@ use std::{collections::BTreeMap, path::Path};
 
 // Include tests so a new production read in a file with tests still shows up.
 const READS: &[(&str, usize)] = &[
+    // a return to camp judges only what the server reported, and until when
+    ("apps/ma-headless/src/run/camp/pull/retreat/bind.rs", 4),
     ("agent/src/actors.rs", 1),     // pace from the reported inputs
     ("agent/src/commands.rs", 1),   // test clock
     ("core/src/world.rs", 5),       // accessors, tick and carry origin
@@ -60,7 +62,14 @@ fn only_listed_readers_use_spawn_motion_reports() {
     .unwrap();
     let allowed = READS
         .iter()
-        .map(|(path, count)| (format!("crates/eq-client-{path}"), *count))
+        .map(|(path, count)| {
+            let root = if path.starts_with("apps/") {
+                ""
+            } else {
+                "crates/eq-client-"
+            };
+            (format!("{root}{path}"), *count)
+        })
         .collect();
     assert_eq!(found, allowed, "review each new report reader");
 }

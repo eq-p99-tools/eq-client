@@ -328,25 +328,68 @@ fn waking_in_another_zone_leaves_the_plan_even_at_a_planned_escape() {
     assert!(!p.slots[1].host.retreat.gathered());
 }
 
+fn attack_at(p: &mut Party, second: u64, (enemy, victim): (u16, u16), y: f32) {
+    let mut npc = attacker();
+    npc.spawn_id = enemy;
+    npc.position.y = y;
+    p.event(1, second, WorldEvent::Spawns(vec![npc]));
+    p.swing(1, second, enemy, victim);
+}
+
 #[test]
-fn an_attacked_companion_at_the_watch_counts_alongside_the_survivor() {
-    let mut p = bound();
-    show(&mut p, 1, 0, 2.);
-    show(&mut p, 1, 2, WATCH);
-    hp(&mut p, 1, 3, 43, 100);
-    hp(&mut p, 1, 3, 90, 100);
-    let mut enemy = attacker();
-    enemy.name = "a_patrol001".into();
-    p.event(1, 3, WorldEvent::Spawns(vec![enemy]));
-    p.step(3);
-    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
-    let mut second = attacker();
-    second.spawn_id = 55;
-    second.position.y = WATCH;
-    p.event(1, 4, WorldEvent::Spawns(vec![second]));
-    p.swing(1, 4, 55, 90);
-    p.step(4);
-    assert_eq!(p.slots[1].host.camp_phase, Some(Phase::Return));
+fn companions_attacked_at_the_watch_send_nobody_to_camp() {
+    for survivor in [true, false] {
+        let mut p = bound();
+        show(&mut p, 1, 0, if survivor { 2. } else { WATCH });
+        show(&mut p, 1, 2, WATCH);
+        hp(&mut p, 1, 3, 43, 100);
+        hp(&mut p, 1, 3, 90, 100);
+        p.step(3);
+        attack_at(&mut p, 4, (55, 43), if survivor { 2. } else { WATCH });
+        attack_at(&mut p, 4, (56, 90), WATCH);
+        p.step(4);
+        assert_eq!(p.slots[1].host.camp_phase, Some(WAIT), "{survivor}");
+    }
+}
+
+#[test]
+fn a_person_who_is_not_essential_counts_in_the_fight_at_camp() {
+    for beside in [false, true] {
+        let mut p = bound();
+        let members = ["Rin", "Tarin", "Tavi", "Guest"].map(String::from);
+        p.event(
+            1,
+            3,
+            WorldEvent::Group(eq_client_core::group::GroupUpdate::Members {
+                leader: "Rin".into(),
+                members: members.to_vec(),
+            }),
+        );
+        show(&mut p, 1, 0, if beside { 2. } else { WATCH });
+        show(&mut p, 1, 2, WATCH);
+        let mut guest = attacker();
+        guest.kind = SpawnKind::Player;
+        guest.name = "Guest".into();
+        guest.spawn_id = 91;
+        guest.position.y = 2.;
+        p.event(1, 3, WorldEvent::Spawns(vec![guest]));
+        for id in [43, 90, 91] {
+            hp(&mut p, 1, 3, id, 100);
+        }
+        p.step(3);
+        attack_at(&mut p, 4, (55, 91), 2.);
+        if beside {
+            attack_at(&mut p, 4, (56, 43), 2.);
+        }
+        // The others are ready, but nobody walks into the guest's lone fight.
+        let now = p.start + Duration::from_secs(4);
+        p.slots[1].host.group_line(now, false);
+        line_at(&mut p, 1, "Rin", "ready to return", 4);
+        line_at(&mut p, 1, "Tavi", "ready to return", 4);
+        p.step(5);
+        let expected = if beside { Phase::Return } else { WAIT };
+        assert_eq!(p.slots[1].host.camp_phase, Some(expected), "{beside}");
+    }
 }
 
 #[test]

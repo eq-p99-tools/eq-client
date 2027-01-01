@@ -257,7 +257,8 @@ if already closer. Detours count. The agent can defend itself on the way
 and while waiting. Waking in another zone ends its part in the plan.
 
 At the watching spot the agent goes on if two other living members are
-fighting, or after five quiet seconds with a survivor at camp. A visible
+fighting at camp, or after five quiet seconds with a survivor there. A
+fight elsewhere isn't quiet, but it doesn't send anyone to camp. A visible
 swing or hit, a falling group health bar or a hostile creature in melee
 reach counts as fighting. Several attackers on one member count once.
 An enemy inside the camp circle or unknown health at camp prevents a
