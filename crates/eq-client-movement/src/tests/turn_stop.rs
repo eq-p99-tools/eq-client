@@ -6,6 +6,15 @@ use eq_client_core::movement::{CollisionWorld, keys::Act};
 use eq_network_game::movement::{TITANIUM_FLAGS, TITANIUM_UPDATE_COUNTER, UpdateGate};
 use std::time::Duration;
 
+#[test]
+fn rest_heading_preserves_the_body_value_across_a_full_turn() {
+    use crate::rest_heading;
+
+    assert_eq!(rest_heading(0., 512.).to_bits(), 0_f32.to_bits());
+    assert_eq!(rest_heading(512., 0.).to_bits(), 512_f32.to_bits());
+    assert_eq!(rest_heading(0., 511.).to_bits(), 511_f32.to_bits());
+}
+
 fn advance(play: &mut Play, millis: u64) {
     let end = play.bench.now + Duration::from_millis(millis);
     while play.bench.now < end {

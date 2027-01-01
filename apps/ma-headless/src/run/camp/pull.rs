@@ -131,6 +131,7 @@ pub(crate) struct Track {
     #[cfg(test)]
     pub(crate) withdrawals: Vec<String>,
     pub tag: Option<Key>,
+    wait: crate::host::WaitLog,
     watch: tank::Watch,
     cover: cover::Cover,
     active: Option<Flight>,
@@ -289,25 +290,29 @@ impl Pull {
             };
             track.cover.observe(plan, host, &view, now);
             let mut held = Vec::new();
+            let mut caller = None;
             let mut watching = false;
             let mut help_until = None;
+            let mut failed = None;
             if own {
                 self.observers[index] = Observer::default();
-                track.observe_return(host, tag, &view, plan, now, &mut held);
+                failed = track
+                    .observe_return(host, tag, &view, plan, now, &mut held)
+                    .err();
                 if let Some(key) = track.walk.tagging() {
                     held.retain(|&k| k != key);
                 }
             } else {
-                let caller = view
-                    .member(plan, &Role::Puller)
-                    .filter(|_| plan.puller_player.is_some());
+                caller = view.member(plan, &Role::Puller);
                 let calls = caller
                     .map(|key| host.pull_calls(key, now))
                     .unwrap_or_default();
-                watching = calls.incoming && !calls.help;
+                // Either puller can warn the group. Only a player can direct a rescue.
+                let rescue = plan.puller_player.is_some() && calls.help;
+                watching = calls.incoming && !rescue;
                 let observer = &mut self.observers[index];
-                observer.observe(&view, plan, now, &mut held, calls.help, calls.resumed);
-                if let Some(key) = caller.filter(|_| calls.help) {
+                observer.observe(&view, plan, now, &mut held, rescue, calls.resumed);
+                if let Some(key) = caller.filter(|_| rescue) {
                     help_until = observer
                         .help_deadline(&view, plan, host, key, now)
                         .map(|until| (key, until));
@@ -315,11 +320,11 @@ impl Pull {
             }
             // A pause before departure cannot prevent defense of camp.
             // Once combat reaches camp, combat itself keeps the group up.
-            let arrived = (plan.healer_player.is_some() || plan.puller_player.is_some())
-                && host
-                    .camp_threats(now)
-                    .any(|(id, victim)| view.in_camp(plan, id) || view.in_camp(plan, victim));
-            watching |= arrived;
+            let arrived =
+                (watching || plan.healer_player.is_some() || plan.puller_player.is_some())
+                    && host
+                        .camp_threats(now)
+                        .any(|(id, victim)| view.in_camp(plan, id) || view.in_camp(plan, victim));
             if !host.retreat.bound() {
                 track.assist = handover::observe(previous, plan, host, &view, now, &mut held);
             }
@@ -334,12 +339,15 @@ impl Pull {
             }
             let follows = host.retreat.bound() || *role != Role::MainTank && tank.is_some();
             let roster = view.roster;
+            if let Some(reason) = failed {
+                track.return_failed(host, now, reason);
+            }
             host.observe_root_focus(tank, &roster, now);
-            host.finish_pull_calls(arrived, help_until);
+            host.finish_pull_calls(caller.filter(|_| !arrived), help_until);
             host.set_hold(
                 PullHold::new(own && !held.is_empty(), held)
                     .follow_tank(follows)
-                    .watch_incoming(watching),
+                    .watch_incoming(watching || arrived),
             );
         }
         for session in sessions {
@@ -357,16 +365,16 @@ impl Track {
         plan: &Plan,
         now: Instant,
         held: &mut Vec<Key>,
-    ) {
+    ) -> Result<(), &'static str> {
         if tag.is_none() && self.active.is_none() {
-            return;
+            return Ok(());
         }
         let failure = if tag.is_none() {
             host.walk_failure()
         } else {
             None
         };
-        match Flight::from_tag(
+        let mut flight = Flight::from_tag(
             self.active.take(),
             tag,
             view,
@@ -374,16 +382,13 @@ impl Track {
             now,
             host.route_left(plan.anchor),
             failure,
-        ) {
-            Err(reason) => self.return_failed(host.slot, reason),
-            Ok(mut flight) => {
-                if flight.observe(view, plan, now, held) {
-                    self.active = Some(flight);
-                } else if flight.creatures.values().all(|c| c.arrived.is_none()) {
-                    self.return_failed(host.slot, "target lost");
-                }
-            }
+        )?;
+        if flight.observe(view, plan, now, held) {
+            self.active = Some(flight);
+        } else if flight.creatures.values().all(|c| c.arrived.is_none()) {
+            return Err(walk::LOST);
         }
+        Ok(())
     }
 }
 
@@ -414,7 +419,7 @@ impl Flight {
         let gap = distance(plan, me.position);
         let mut flight = if let Some(key) = tag {
             if local(world, key.0) != Some(key) {
-                return Err("target lost");
+                return Err(walk::LOST);
             }
             let mut flight = Self::new(admission, now, gap, route);
             flight.creatures.insert(key, Creature::default());

@@ -15,7 +15,7 @@ mod entry_tests;
 
 struct Native {
     app: App,
-    requests: mpsc::Receiver<ClientCommand>,
+    requests: super::tests::Requests,
     news: mpsc::Sender<eq_client_core::WorldUpdate>,
     camera: Entity,
     player: Entity,
@@ -139,7 +139,7 @@ impl Native {
         };
         Self {
             app,
-            requests,
+            requests: super::tests::Requests(requests),
             news,
             camera,
             player,

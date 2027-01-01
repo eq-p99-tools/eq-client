@@ -185,7 +185,7 @@ out of `roles`. Nobody replaces a person who dies or leaves.
   apply. The group defends itself even during a mana break.
 - A player puller chooses the pull. Their group `inc` or `inc <name>`
   puts members on watch without choosing an opponent. Normal rest
-  resumes after the fight. The call expires after 60 seconds at most.
+  resumes after the fight. The call expires after 95 seconds at most.
   Neither silence nor standing still releases an attacker outside camp.
   The tank responds when the creature arrives or strikes the puller
   inside the circle, even from just outside it.
@@ -298,9 +298,9 @@ it does not stop for a second check. The next pull still requires reunion.
 
 Before walking out, the puller must see the tank and essential members
 inside the camp circle. It waits while any of them are visibly low on
-health, or while one of the agents sits. A person may sit through the
-whole camp and says "low mana, hold pulls" to stop a pull. Each still
-checks its own readiness.
+health. A seated agent holds the pull unless its visible class uses
+mana. People may also sit between pulls. The puller learns of low
+mana through group chat. Each member still checks its own readiness.
 
 After setup, everyone holds the anchor. The puller acts as melee damage
 at camp. Pick a clear staging spot. Members can still pursue attackers
@@ -473,7 +473,8 @@ queue closes when its last user lets go. If old
 workers are still finishing, the host can defer a new load to a later
 frame while the other slots keep running.
 
-Urgent group calls ("run", "zoned" and "inc <name>") can follow another line immediately.
+Urgent group calls ("run", "zoned", "inc <name>" and "pull cancelled")
+can follow another line immediately.
 Repeating the same line waits ten seconds. Calls from current members match whole lines,
 ignoring case and closing punctuation except question marks. "oom?" and
 "mana check?" ask for a mana check. "run?" and "inc?" give no orders.
@@ -720,6 +721,57 @@ the monk's own failure message, movement out of range, standing and renewed
 attacks for fifteen seconds. At stand-up it lists attackers still seen nearby
 separately from those whose departure or presence is unknown. An unconfirmed
 roll remains unknown.
+
+At a quiet camp, built-in casters sit whenever their mana is below full
+and they have nothing else to do. They keep watching for work and get
+up to cast, move or respond to a fight. This extra time sitting keeps
+the camp goal active, including the puller's search for targets.
+The usual low mana and ready thresholds still apply. A caster that has
+said ready can stay seated until full.
+
+The current puller's group `inc` or `inc <name>` gets resting members
+on their feet before contact, including when an agent takes over pulling.
+The call chooses no target. Once combat reaches camp, the fight itself
+keeps them up. When the creature dies, gets lost or never follows, the
+agent that announced it says `pull cancelled`. An agent that stops for
+another reason, such as low health, may still be followed and says nothing.
+Only the same puller's cancellation ends the watch.
+Without an arrival or cancellation the call expires after 95 seconds.
+That covers the 60-second return and up to 33 seconds a monk can spend
+using Feign Death and getting back up.
+
+Casters use the inventory gauge's calculated maximum mana when its
+inputs are known. A positive value unchanged through 30 seconds of
+sitting without casting can establish full mana if that maximum is
+unknown or too high. With a known maximum the value must reach at
+least a quarter of it. Time standing still never counts toward this
+window.
+
+If the server refuses a spell for lack of mana, the cleric waits until
+its mana rises above the value at refusal before trying that spell on
+anyone. It can sit in the meantime or use a different affordable spell.
+Mana that is full, or that only rises while seated, may never pass that
+value, so the spell is tried again after 30 seconds in any case.
+The member a refused buff was for is left out for a minute, so that the
+cleric doesn't get up for it after every bit of mana.
+
+In the run log, `pull_wait` shows what holds the next pull or which
+part of the walk is in progress. After a caster calls low mana,
+`mana_rest` shows whether it is sitting or what keeps it up. Each
+slot logs a line when the reason or member changes and `clear` when
+the wait ends, at most one line per second of each kind. A reason that
+lasts less than that can go unlogged. `spawn` is a local spawn number and `roster` is a
+one-based group position. Zero means the field does not apply or the
+identity is unavailable. These lines continue after recording stops.
+
+When the puller is ready to look, `looking_stale` means there was no
+observation in the last 250 ms. A fresh look reports `not_holding` for
+a different goal or `live_target` if the camp goal still has a living
+opponent. `none_seen` means no candidate from that look is still visible.
+If none qualify, the nearest rejected candidate supplies the spawn and
+reason. `all_skipped` means a previous failure, a deferred approach or
+another fight. `outside_plan` means inside camp or outside the planned
+areas or names. A valid candidate always takes priority.
 
 At a quiet camp, a cleric with a memorized direct heal uses the first
 single-target maximum-health buff it can cast. It checks itself and then

@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::Wait;
 
 impl Party {
     // Replay the unchanged view from the anchor at a new decision time.
@@ -75,6 +76,108 @@ impl Party {
         ));
         party
     }
+}
+
+#[test]
+fn a_fresh_empty_look_is_distinct_from_a_stale_look() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let obs = party.sighting.as_mut().unwrap();
+    obs.nearby.clear();
+    obs.target = None;
+    party.slots[0].host.sight.sample(obs, &[], party.start);
+    party.start += Duration::from_millis(250);
+    assert_eq!(party.tick(0), Phase::Hold);
+    assert_eq!(party.pull.wait_reason(), Some(Wait::new("none_seen")));
+    party.start += Duration::from_millis(1);
+    assert_eq!(party.tick(0), Phase::Hold);
+    assert_eq!(party.pull.wait_reason(), Some(Wait::new("looking_stale")));
+}
+
+#[test]
+fn a_live_goal_reports_the_authorized_spawn_and_a_new_look_clears_it() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let original = party.sighting.clone();
+    let obs = party.sighting.as_mut().unwrap();
+    obs.goal_has_live_target = true;
+    // The bandit keeps the goal busy while the patrol is selected.
+    obs.nearby
+        .iter_mut()
+        .find(|a| a.spawn_id == 45)
+        .unwrap()
+        .combat
+        .goal_authorized = true;
+    assert_eq!(party.retry(1), Phase::Hold);
+    assert_eq!(
+        party.pull.wait_reason(),
+        Some(Wait::actor("live_target", 45))
+    );
+    party.sighting = original;
+    assert!(matches!(party.retry(2), Phase::WalkOut(_)));
+    assert_eq!(party.pull.wait_reason(), None);
+}
+
+#[test]
+fn a_new_goal_replaces_the_previous_look_even_when_it_cannot_pull() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let obs = party.sighting.as_mut().unwrap();
+    let target = obs.target.as_ref().unwrap();
+    obs.goal = GoalDirective::EngageTarget {
+        spawn_id: target.spawn_id,
+        revision: target.revision,
+        role: CombatRole::MeleeDps,
+    };
+    assert_eq!(party.retry(0), Phase::Hold);
+    assert_eq!(
+        party.pull.wait_reason(),
+        Some(Wait::actor("not_holding", 42))
+    );
+    party.sighting.as_mut().unwrap().goal = GoalDirective::Idle;
+    assert_eq!(party.retry(1), Phase::Hold);
+    assert_eq!(party.pull.wait_reason(), Some(Wait::new("not_holding")));
+    assert_eq!(party.tick(2), Phase::Hold);
+    assert_eq!(party.pull.wait_reason(), Some(Wait::new("looking_stale")));
+}
+
+#[test]
+fn the_nearer_rejection_explains_the_wait_but_never_hides_a_valid_pull() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut stranger = attacker();
+    stranger.spawn_id = 46;
+    stranger.name = "Stranger".into();
+    stranger.kind = SpawnKind::Player;
+    party.event(0, 0, WorldEvent::Spawns(vec![stranger]));
+    party.swing(0, 0, 46, 42);
+    // The claimed patrol is nearer than the bandit outside the plan.
+    assert_eq!(party.retry(0), Phase::Hold);
+    assert_eq!(
+        party.pull.wait_reason(),
+        Some(Wait::actor("all_skipped", 42))
+    );
+    // Bring the bandit closer, still outside the planned area.
+    party.event(
+        0,
+        1,
+        WorldEvent::Position {
+            spawn_id: 45,
+            position: WorldPosition {
+                x: 1.,
+                y: -40.,
+                z: 4.,
+                heading: 0.,
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+    assert_eq!(party.retry(1), Phase::Hold);
+    assert_eq!(
+        party.pull.wait_reason(),
+        Some(Wait::actor("outside_plan", 45))
+    );
+    // The nearer bandit is still outside the plan when the claim expires.
+    assert!(matches!(party.retry(10), Phase::WalkOut(_)));
+    assert_eq!(party.pull.wait_reason(), None);
 }
 
 #[test]
@@ -306,6 +409,10 @@ fn failed_tags_and_silent_pulls_skip_the_spawn_but_low_health_does_not() {
     party.walk_to(13, 1., 2.);
     assert_eq!(party.tick(13), Phase::Hold);
     assert_eq!(party.retry(71), Phase::Hold);
+    assert_eq!(
+        party.pull.wait_reason(),
+        Some(Wait::actor("all_skipped", 42))
+    );
     assert!(matches!(party.retry(72), Phase::WalkOut(_)));
 
     for low in [false, true] {
@@ -421,6 +528,7 @@ fn the_puller_waits_for_the_group_and_a_fresh_sighting() {
     );
     assert_eq!(party.tick(1), Phase::Hold);
     assert_eq!(party.pull.stage(), "waiting");
+    assert_eq!(party.pull.wait_reason(), Some(Wait::new("looking_stale")));
 }
 
 #[test]
@@ -453,6 +561,80 @@ fn an_incoming_miss_keeps_the_tank_home_but_allows_one_tag() {
     assert!(!party.slots[1].host.camp_member(now).unwrap().fighting);
     party.swing(0, 4, 9, 42);
     assert_eq!(party.tick(4), Phase::Return);
+}
+
+#[test]
+fn losing_the_announced_target_calls_it_off_even_during_chat_spacing() {
+    let mut party = Party::near_patrol();
+    party.swing(0, 3, 9, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    let now = party.start + Duration::from_secs(3);
+    assert!(party.slots[0].host.group_line(now, true));
+    party.event(0, 4, WorldEvent::Despawn(42));
+    party.tick(4);
+    assert!(
+        party.slots[0]
+            .host
+            .group_line(now + Duration::from_secs(1), false)
+    );
+    assert_eq!(roles::lines(&party, 0), ["inc a patrol", "pull cancelled"]);
+}
+
+#[test]
+fn a_hurt_puller_never_calls_off_a_creature_that_still_follows() {
+    let mut party = Party::near_patrol();
+    party.swing(0, 3, 9, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    let at = |second| party.start + Duration::from_secs(second);
+    let (called, later) = (at(3), at(5));
+    assert!(party.slots[0].host.group_line(called, true));
+    party.incoming(4, 42);
+    party.tick(4);
+    party.event(
+        0,
+        5,
+        WorldEvent::HealthPercent {
+            spawn_id: 9,
+            percent: 20,
+        },
+    );
+    party.tick(5);
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=home reason=low health"]
+    );
+    party.slots[0].host.group_line(later, false);
+    assert!(!roles::lines(&party, 0).contains(&"pull cancelled".into()));
+}
+
+#[test]
+fn the_puller_calls_off_only_an_announced_pull() {
+    for announced in [false, true] {
+        let mut party = Party::near_patrol();
+        party.swing(0, 3, 9, 42);
+        assert_eq!(party.tick(3), Phase::Return);
+        if announced {
+            assert!(
+                party.slots[0]
+                    .host
+                    .group_line(party.start + Duration::from_secs(3), true)
+            );
+            assert_eq!(roles::lines(&party, 0), ["inc a patrol"]);
+        }
+        party.walk_to(6, 1., 2.);
+        party.tick(6);
+        party.tick(13);
+        let host = &mut party.slots[0].host;
+        let now = party.start + Duration::from_secs(13);
+        assert_eq!(host.group_line(now, false), announced);
+        assert!(!host.group_line(now + Duration::from_secs(1), false));
+        let lines = roles::lines(&party, 0);
+        if announced {
+            assert_eq!(lines, ["pull cancelled"]);
+        } else {
+            assert_eq!(lines, [""; 0]);
+        }
+    }
 }
 
 #[test]

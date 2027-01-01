@@ -72,11 +72,15 @@ fn queued_at(press: &str, target: u16) -> (Rig, u64) {
 }
 
 fn pending() -> WorldEvent {
+    pending_gem(1, 73)
+}
+
+fn pending_gem(gem: u8, spell_id: u32) -> WorldEvent {
     WorldEvent::CastAnswer(Admitted {
         session_id: 7,
         event: CastAnswer::Pending {
-            spell_id: Some(73),
-            gem: Some(1),
+            spell_id: Some(spell_id),
+            gem: Some(gem),
         },
     })
 }
@@ -590,6 +594,101 @@ fn a_healer_cures_a_group_member_only_after_a_visible_landing() {
             ..
         }
     ));
+}
+
+/// The answers to a cast that needs more mana than we have.
+pub(super) fn refuse_for_mana(rig: &mut Rig, request_id: u64, gem: u8, spell_id: u32) {
+    rig.receive(ClientEvent::World(pending_gem(gem, spell_id)));
+    rig.receive(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+        session_id: 7,
+        event: CastAnswer::ProducerSettled {
+            producer: CastProducerKey::Gem { request_id },
+            outcome: CastProducerOutcome::StatePublished,
+        },
+    })));
+    // The session takes its own marker back before it passes the answer on.
+    rig.receive(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+        session_id: 7,
+        event: CastAnswer::Pending {
+            spell_id: None,
+            gem: None,
+        },
+    })));
+    rig.receive(ClientEvent::World(WorldEvent::Spell(
+        SpellUpdate::Interrupted {
+            caster_id: 9,
+            message_id: 199,
+            caster_name: None,
+        },
+    )));
+}
+
+/// The server turns down the heal at 27 mana.
+fn refused_heal() -> Rig {
+    let mut rig = after_heal();
+    // Without this the run ends first, and nobody heals for that reason.
+    rig.host.until = Some(rig.now + Duration::from_secs(300));
+    // The file says 25. The server refuses the cast at 27 and needs 28.
+    rig.host.motion.spells = spells::Spells::test_spells(&[&[
+        (9, "100"),
+        (19, "25"),
+        (20, "25"),
+        (83, "1"),
+        (105, "1"),
+    ]]);
+    rig.now += Duration::from_secs(4);
+    rig.receive(ClientEvent::World(WorldEvent::Mana(27)));
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 30,
+    }));
+    rig.tick(0);
+    let ClientCommand::Casting(cmd) = rig.sent.try_recv().unwrap() else {
+        panic!("expected a heal");
+    };
+    let CastCommand::Spell {
+        request_id,
+        spell_id: 73,
+        ..
+    } = cmd.command
+    else {
+        panic!("wrong spell");
+    };
+    refuse_for_mana(&mut rig, request_id, 1, 73);
+    assert!(rig.host.cast.is_none());
+    rig
+}
+
+fn casts(rig: &mut Rig) -> bool {
+    rig.tick(0);
+    rig.sent
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::Casting(_)))
+}
+
+#[test]
+fn a_refused_heal_waits_for_more_mana_even_after_the_retry_and_recast() {
+    let mut rig = refused_heal();
+    for mana in [27, 26, 27] {
+        rig.now += Duration::from_secs(5);
+        rig.receive(ClientEvent::World(WorldEvent::Mana(mana)));
+        assert!(!casts(&mut rig));
+    }
+    rig.now += Duration::from_secs(1);
+    rig.receive(ClientEvent::World(WorldEvent::Mana(28)));
+    rig.tick(0);
+    land_heal(&mut rig);
+}
+
+#[test]
+fn a_refused_heal_is_tried_again_when_mana_cannot_rise_any_more() {
+    // Full, or standing on a server that restores mana only to the seated.
+    let mut rig = refused_heal();
+    let refused = rig.now;
+    rig.now = refused + Duration::from_secs(29);
+    assert!(!casts(&mut rig));
+    rig.now = refused + Duration::from_secs(30);
+    assert!(casts(&mut rig));
 }
 
 #[test]
@@ -1342,7 +1441,7 @@ fn root_tracks_a_runner_after_the_last_swing_but_never_a_passer_by() {
     assert_eq!(rig.host.roots.quiet().next(), Some(runner));
 }
 
-fn buff_costing(cost: &str) -> spells::Spells {
+pub(super) fn buff_costing(cost: &str) -> spells::Spells {
     spells::Spells::test_spells(&[
         &[(9, "100"), (19, "5"), (20, "25"), (83, "1"), (105, "1")],
         &[
@@ -1408,12 +1507,27 @@ fn a_buff_that_can_never_land_does_not_hold_the_group_back() {
 }
 
 #[test]
-fn a_cleric_with_full_mana_never_waits_for_more() {
+fn a_cleric_waits_for_buff_mana_only_while_rest_restores_it() {
     let mut rig = guest_lacks_a_buff_costing("91");
-    for (percent, waits) in [(None, true), (Some(99), true), (Some(100), false)] {
+    // Rest ends at 90 percent, and nothing promises more while standing.
+    for (percent, waits) in [
+        (None, true),
+        (Some(89), true),
+        (Some(90), false),
+        (Some(100), false),
+    ] {
         rig.host.mana.percent = percent;
         assert_eq!(rig.host.preparing_buffs(rig.now), waits);
     }
     rig.host.motion.spells = buff_costing("90");
     assert!(rig.host.preparing_buffs(rig.now));
+
+    // A buff that the server just refused for mana is no reason to wait.
+    let mana = rig.host.world.vitals().mana.unwrap();
+    rig.host
+        .healer
+        .as_mut()
+        .unwrap()
+        .insufficient_mana(75, mana, rig.now);
+    assert!(!rig.host.preparing_buffs(rig.now));
 }

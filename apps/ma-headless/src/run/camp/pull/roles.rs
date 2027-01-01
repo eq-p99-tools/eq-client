@@ -1,7 +1,7 @@
 //! The plan gives the order. Only this member's own group window, deaths
 //! and authenticated group lines can change its choice.
 use super::{Plan, Role};
-use crate::host::Host;
+use crate::host::{Host, Wait};
 use std::time::Instant;
 
 impl Host {
@@ -57,57 +57,76 @@ impl Host {
     }
 
     // Never infer from another session being ready that we can see the
-    // tank or other essential members back at the anchor. An agent stands
-    // once it has recovered. A person may sit through a whole camp and
-    // says so when low.
-    pub(super) fn sees_support(&self, plan: &Plan, now: Instant, approaching: bool) -> bool {
+    // tank or other essential members back at the anchor. Casters can sit
+    // even when ready. Their group lines tell us when mana is low.
+    pub(super) fn support_wait(
+        &self,
+        plan: &Plan,
+        now: Instant,
+        approaching: bool,
+    ) -> Option<Wait> {
         let Some(world) = self.pull_world(now) else {
-            return false;
+            return Some(Wait::new("world_unavailable"));
         };
         let roster = eq_client_agent::observed_roster(world);
-        if !approaching
-            && plan.roles.iter().enumerate().any(|(i, role)| {
-                *role == Role::Healer
+        if !approaching {
+            for (i, role) in plan.roles.iter().enumerate() {
+                if *role == Role::Healer
                     && plan.essential(i)
-                    && self
-                        .agents
-                        .get(i)
-                        .is_some_and(|name| self.waiting_for_spells(name))
-            })
-        {
-            return false;
+                    && let Some(name) = self.agents.get(i)
+                    && self.waiting_for_spells(name)
+                {
+                    return Some(self.member_wait("restoring_spells", name));
+                }
+            }
         }
-        let present = |name: &str, may_sit: bool| {
-            roster.iter().any(|m| {
-                m.name.eq_ignore_ascii_case(name)
-                    && m.hp_pct.map_or(
-                        !plan.is_tank_player(name) && !plan.is_healer_player(name),
-                        |hp| hp > 0 && hp >= self.rest_below(),
-                    )
-                    && m.spawn_id.is_some_and(|id| {
-                        (may_sit
-                            || world.posture(id) != Some(eq_client_core::PostureState::Sitting))
-                            && world.spawn(id).is_some_and(|s| {
-                                !s.is_corpse() && plan.sees_at_camp(s.state.position)
-                            })
-                    })
-            })
+        let missing = |name: &str, may_sit: bool| {
+            let Some(row) = roster.iter().find(|m| m.name.eq_ignore_ascii_case(name)) else {
+                return Some(Wait::new("support_missing"));
+            };
+            let Some(id) = row.spawn_id else {
+                return Some(self.member_wait("support_unseen", name));
+            };
+            let reason = if !row.hp_pct.map_or(
+                !plan.is_tank_player(name) && !plan.is_healer_player(name),
+                |hp| hp > 0 && hp >= self.rest_below(),
+            ) {
+                "support_health"
+            } else if !may_sit
+                && !crate::host::has_mana(row.class_id)
+                && world.posture(id) == Some(eq_client_core::PostureState::Sitting)
+            {
+                "support_sitting"
+            } else if world
+                .spawn(id)
+                .is_none_or(|s| s.is_corpse() || !plan.sees_at_camp(s.state.position))
+            {
+                "support_away"
+            } else {
+                return None;
+            };
+            Some(Wait::actor(reason, id))
         };
-        // After departure only the named healer and tank can cancel a tag.
         if approaching {
             return plan
                 .healer_player
                 .as_ref()
-                .is_none_or(|name| present(name, true));
+                .and_then(|name| missing(name, true));
         }
-        plan.roles.iter().enumerate().all(|(i, role)| {
-            i == self.slot as usize - 1
-                || (*role != Role::MainTank && !plan.essential(i))
-                || self.agents.get(i).is_some_and(|name| present(name, false))
-        }) && plan
-            .essential_players
+        for (i, role) in plan.roles.iter().enumerate() {
+            if i == self.slot as usize - 1 || (*role != Role::MainTank && !plan.essential(i)) {
+                continue;
+            }
+            let Some(name) = self.agents.get(i) else {
+                return Some(Wait::new("support_missing"));
+            };
+            if let Some(wait) = missing(name, false) {
+                return Some(wait);
+            }
+        }
+        plan.essential_players
             .iter()
-            .all(|name| present(name, true))
+            .find_map(|name| missing(name, true))
     }
 
     pub(crate) fn plan_line(&mut self, plan: &Plan, now: Instant, walking: bool) -> bool {
@@ -126,6 +145,8 @@ impl Host {
         {
             self.ask_for_mana();
         }
-        self.group_line(now, walking)
+        let sent = self.group_line(now, walking);
+        self.log_rest(now);
+        sent
     }
 }
