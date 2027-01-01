@@ -668,78 +668,10 @@ fn flat_surface(y: f32) -> [[[f32; 3]; 3]; 2] {
     ]
 }
 
-/// Observe requests in order, including unexpected commands and actual stops.
-/// Only the host's local rest observation is outside these assertions. Filter
-/// on receipt so the real bounded queue and its backpressure stay in use.
-pub(super) struct Requests(pub(super) mpsc::Receiver<ClientCommand>);
-
-impl Requests {
-    pub(super) fn try_recv(&self) -> Result<ClientCommand, mpsc::TryRecvError> {
-        loop {
-            let command = self.0.try_recv()?;
-            if !matches!(
-                command,
-                ClientCommand::Motion(Stamped {
-                    command: MotionCommand::AtRest { .. },
-                    ..
-                })
-            ) {
-                return Ok(command);
-            }
-        }
-    }
-
-    pub(super) fn try_iter(&self) -> impl Iterator<Item = ClientCommand> + '_ {
-        std::iter::from_fn(|| self.try_recv().ok())
-    }
-}
-
-#[test]
-fn request_reads_skip_only_rest_observations_in_place() {
-    let (sender, receiver) = mpsc::sync_channel(5);
-    let requests = Requests(receiver);
-    let rest = || MotionCommand::AtRest {
-        position: eq_client_core::WorldPosition::default(),
-    };
-    let climb = || MotionCommand::ClimbReach { per_step: 1.0 };
-    let send = |session_id, command| {
-        let stamp = Stamp {
-            session_id,
-            created: Instant::now(),
-        };
-        sender
-            .try_send(ClientCommand::Motion(stamp.on(command)))
-            .unwrap();
-    };
-    send(1, rest());
-    send(2, climb());
-    send(3, rest());
-    send(4, climb());
-    send(5, rest());
-    let session = |command| match command {
-        ClientCommand::Motion(Stamped {
-            stamp,
-            command: MotionCommand::ClimbReach { .. },
-        }) => stamp.session_id,
-        other => panic!("unexpected command {other:?}"),
-    };
-    assert_eq!(session(requests.try_recv().unwrap()), 2);
-    assert_eq!(requests.try_iter().map(session).collect::<Vec<_>>(), [4]);
-    assert!(matches!(
-        requests.try_recv(),
-        Err(mpsc::TryRecvError::Empty)
-    ));
-    drop(sender);
-    assert!(matches!(
-        requests.try_recv(),
-        Err(mpsc::TryRecvError::Disconnected)
-    ));
-}
-
-fn app() -> (App, Requests) {
+fn app() -> (App, mpsc::Receiver<ClientCommand>) {
     let (mut app, receiver) = fixture();
     app.add_systems(Update, (input, spend_endurance).chain());
-    (app, Requests(receiver))
+    (app, receiver)
 }
 
 pub(crate) fn age_pending(app: &mut App) -> Instant {
@@ -764,7 +696,11 @@ pub(super) fn fixture_climb() -> f32 {
     })
 }
 
-fn scripted_drop_app(allowed: bool, enabled: bool, walk: bool) -> (App, Requests, Vec3) {
+fn scripted_drop_app(
+    allowed: bool,
+    enabled: bool,
+    walk: bool,
+) -> (App, mpsc::Receiver<ClientCommand>, Vec3) {
     let (mut app, receiver) = app();
     let upper = [
         [
@@ -1012,7 +948,7 @@ pub(crate) fn fixture() -> (App, mpsc::Receiver<ClientCommand>) {
     (app, receiver)
 }
 
-fn stationary_airborne_app() -> (App, Requests) {
+fn stationary_airborne_app() -> (App, mpsc::Receiver<ClientCommand>) {
     let (mut app, receiver) = app();
     app.world_mut().resource_mut::<Controls>().vertical.airborne =
         Some(AirborneController::default());
@@ -1022,7 +958,7 @@ fn stationary_airborne_app() -> (App, Requests) {
     (app, receiver)
 }
 
-fn rof2_placement_app() -> (App, Requests) {
+fn rof2_placement_app() -> (App, mpsc::Receiver<ClientCommand>) {
     let (mut app, receiver) = stationary_airborne_app();
     app.world_mut()
         .resource_mut::<crate::ViewerSettings>()
@@ -1136,7 +1072,9 @@ fn a_held_placement_turns_at_the_received_xyz_without_repeating_its_warning() {
 /// The next command after any climb the step told the session first: a
 /// step whose feet enter or leave liquid changes the walk's reach
 /// ([`raised_walk`]) and says so before its sample.
-fn past_climb(receiver: &Requests) -> Result<ClientCommand, std::sync::mpsc::TryRecvError> {
+fn past_climb(
+    receiver: &std::sync::mpsc::Receiver<ClientCommand>,
+) -> Result<ClientCommand, std::sync::mpsc::TryRecvError> {
     loop {
         match receiver.try_recv()? {
             ClientCommand::Motion(Stamped {
@@ -2370,7 +2308,7 @@ fn physical_turn_keys_strafe_only_while_the_world_owns_mouse_look() {
     }
 }
 
-fn mouse_look_app() -> (App, Requests, Entity, Entity) {
+fn mouse_look_app() -> (App, mpsc::Receiver<ClientCommand>, Entity, Entity) {
     let (mut app, receiver) = fixture();
     app.insert_resource(Collision(Some(ankle_deep(
         eq_client_core::movement::CollisionWorld::new(flat_surface(0.0)).unwrap(),
@@ -2411,7 +2349,7 @@ fn mouse_look_app() -> (App, Requests, Entity, Entity) {
         .unwrap();
     world.get_mut::<Transform>(player).unwrap().rotation = turned_to(0.0);
     app.update();
-    (app, Requests(receiver), camera, player)
+    (app, receiver, camera, player)
 }
 
 /// Sets the time the session last accepted a sample to `ago` before now.
@@ -2933,7 +2871,7 @@ fn a_rapid_mouse_reversal_during_forward_ignores_older_playback_yaw() {
 }
 
 /// A turn drawn from the mouse while the last sample is too recent to send it.
-fn unsent_mouse_turn() -> (App, Requests, Entity, Entity) {
+fn unsent_mouse_turn() -> (App, mpsc::Receiver<ClientCommand>, Entity, Entity) {
     let (mut app, receiver, camera, player) = mouse_look_app();
     crate::camera::testing::button(&mut app, MouseButton::Right, true);
     accepted(&mut app, Duration::ZERO);
@@ -3053,7 +2991,7 @@ fn physically_held_mouse_forward_moves_each_sample_and_stops_on_either_release_o
     }
 }
 
-fn keyboard_mouse_look_app() -> (App, Requests, Entity, Entity) {
+fn keyboard_mouse_look_app() -> (App, mpsc::Receiver<ClientCommand>, Entity, Entity) {
     use bevy::input::keyboard::{Key, KeyboardFocusLost, KeyboardInput, keyboard_input_system};
     let (mut app, receiver, camera, player) = mouse_look_app();
     app.init_resource::<ButtonInput<Key>>()
@@ -3128,7 +3066,11 @@ fn assert_diagonal_step(
     assert!((delta.dot(facing.cross(Vec3::Y)) - sign * 3.0 * span).abs() < 0.001);
 }
 
-fn carried_diagonal_app() -> (App, Requests, eq_client_core::WorldPosition) {
+fn carried_diagonal_app() -> (
+    App,
+    mpsc::Receiver<ClientCommand>,
+    eq_client_core::WorldPosition,
+) {
     use eq_client_core::{GameDialect, SpawnKind, SpawnState, WorldEvent};
     let (mut app, receiver, _, _) = keyboard_mouse_look_app();
     let origin = app
@@ -3658,7 +3600,7 @@ fn free_camera_stops_autorun_and_sends_no_character_input() {
 fn landing(
     safe_fall: Option<u32>,
     capabilities: Vec<eq_client_core::Capability>,
-) -> (App, Requests) {
+) -> (App, mpsc::Receiver<ClientCommand>) {
     use eq_client_core::movement::{CollisionWorld, MotionStep};
     let floor = CollisionWorld::new([
         [[-20.0, 0.0, -20.0], [20.0, 0.0, 20.0], [20.0, 0.0, -20.0]],

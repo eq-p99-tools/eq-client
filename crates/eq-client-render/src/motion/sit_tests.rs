@@ -1,6 +1,6 @@
 use super::*;
 
-fn running() -> (App, Requests) {
+fn running() -> (App, mpsc::Receiver<ClientCommand>) {
     let (mut app, receiver) = app();
     report_posture(&mut app, eq_client_core::PostureState::Standing);
     app.world_mut()
@@ -73,7 +73,10 @@ fn typed_sit_stops_autorun_before_the_posture_answer() {
     assert_no_travel(&receiver, position);
 }
 
-fn assert_no_travel(receiver: &Requests, position: eq_client_core::WorldPosition) {
+fn assert_no_travel(
+    receiver: &mpsc::Receiver<ClientCommand>,
+    position: eq_client_core::WorldPosition,
+) {
     for command in receiver.try_iter() {
         if let ClientCommand::Step(Stamped {
             command: StepCommand::Move(request),
