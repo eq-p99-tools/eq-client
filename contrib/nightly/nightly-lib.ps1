@@ -151,8 +151,7 @@ function Wait-Quiet {
     $started = Get-Date
     $seen = $null
     while ($true) {
-        $busy = Get-Busy
-        if (-not $busy) { $busy = Get-Overload }
+        $busy = @(@((Get-Busy), (Get-Overload)) | Where-Object { $_ }) -join '; '
         if (-not $busy) { break }
         if (-not $seen) { $seen = $busy }
         if ((Get-Date) -ge $script:QuietDeadline) {

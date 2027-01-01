@@ -75,6 +75,10 @@ function Format-Range($record) { '{0}..{1}' -f $record.suspects.good, $record.su
     Assert-Equal (Test-Wait { @{ gpu = @{ 7 = 4.0 }; cpu = @{ 7 = 6.0; 8 = 5.0 } } }) '||0' 'a quiet machine is measured at once'
     Assert-Equal (Test-Wait { @{ gpu = @{ 7 = 46.0 }; cpu = @{} } }) 'python train.py (graphics card 46% busy)|measured anyway beside python train.py (graphics card 46% busy)|60' 'training that stays is waited for, then named, without its arguments'
     Assert-Equal (Test-Wait { @{ gpu = @{}; cpu = @{ 7 = 30.0 } } }) 'python train.py (processor 30% busy)|measured anyway beside python train.py (processor 30% busy)|60' 'so is work on the processor'
+    & {
+        function Get-Process { [pscustomobject]@{ ProcessName = 'live-1a2b3c4d' } }
+        Assert-Equal (Test-Wait { @{ gpu = @{ 7 = 46.0 }; cpu = @{} } }) 'live-1a2b3c4d; python train.py (graphics card 46% busy)|measured anyway beside live-1a2b3c4d; python train.py (graphics card 46% busy)|60' 'a client does not hide the training beside it'
+    }
     $ends = $clock.now.AddMinutes(10)
     Assert-Equal ((Test-Wait { if ($clock.now -lt $ends) { @{ gpu = @{ 7 = 46.0 }; cpu = @{} } } else { @{ gpu = @{}; cpu = @{} } } }) -match '^\|waited 10(\.\d)? min for python train\.py \(graphics card 46% busy\) to end\|10$') 'True' 'work that ends is waited out and named'
     $script:spike = 0
