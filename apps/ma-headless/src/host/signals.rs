@@ -1,6 +1,6 @@
 //! Only displayed group speech from current members reaches the rules.
 //! Crossing reports and explicit pull holds or releases can cross zones.
-use super::{ClientWorld, Host, Instant, Sender, WorldUpdate};
+use super::{ClientWorld, Host, Instant, Sender, Wait, WorldUpdate};
 use crate::run::camp::Plan;
 use eq_client_agent::SignalOrigin as Origin;
 use eq_client_agent::{AgentEvent, ChatChannel, CombatRequest, SocialAction, observed_roster};
@@ -26,6 +26,7 @@ enum Kind {
     ReadyCheck,
     NotReady,
     Incoming,
+    CancelPull,
     Help,
     Run,
     Zoned,
@@ -53,6 +54,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
         closes: match kind {
             Kind::Low => Some(Kind::Ready),
             Kind::Ready => Some(Kind::Low),
+            Kind::CancelPull => Some(Kind::Incoming),
             Kind::AtWatch
             | Kind::Check
             | Kind::NotReady
@@ -66,6 +68,9 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
         },
     }
 }
+
+// Allow a 60-second return plus up to 33 seconds for Feign Death and standing up.
+const INCOMING: Phrase = group("inc", Kind::Incoming, 95);
 
 // The first spelling of each signal is also its outgoing form.
 const PHRASES: &[Phrase] = &[
@@ -85,9 +90,10 @@ const PHRASES: &[Phrase] = &[
     group("you oom?", Kind::Check, SPACING.as_secs()),
     Phrase {
         argument: true,
-        ..group("inc", Kind::Incoming, 60)
+        ..INCOMING
     },
-    group("inc", Kind::Incoming, 60),
+    INCOMING,
+    group("pull cancelled", Kind::CancelPull, 0),
     group("pulling", Kind::Pulling, 90),
     group("tanking", Kind::Tanking, 90),
     group("help", Kind::Help, 60),
@@ -107,7 +113,7 @@ struct Member {
     caster: bool,
 }
 
-fn has_mana(class: Option<u8>) -> bool {
+pub(crate) fn has_mana(class: Option<u8>) -> bool {
     use eq_client_core::resources::ManaAttribute;
     matches!(
         class.and_then(|id| ManaAttribute::for_class(u32::from(id))),
@@ -227,6 +233,7 @@ enum AdmissionRoster {
 
 #[derive(Default)]
 pub(super) struct Signals {
+    pub(super) rest_log: super::WaitLog,
     at_watch: Option<Instant>,
     heard: Vec<Signal>,
     awaiting: Vec<String>,
@@ -258,12 +265,18 @@ pub(super) struct Signals {
     crossing: CrossingCall,
     seen: Vec<String>,
     zone: String,
-    incoming: Option<(String, Instant)>,
+    incoming: Option<PullLine>,
     last_line: Option<Instant>,
     recent_urgent: Vec<(Instant, String)>,
     announced: Option<Kind>,
     low: bool,
     roles: Announcements,
+}
+
+enum PullLine {
+    Pending(String, Instant),
+    Sent,
+    Cancel(Instant),
 }
 
 #[derive(Default)]
@@ -276,7 +289,7 @@ struct Announcements {
 impl Signals {
     #[cfg(test)]
     pub(super) fn has_incoming(&self) -> bool {
-        self.incoming.is_some()
+        matches!(self.incoming, Some(PullLine::Pending(..)))
     }
 
     pub(super) fn await_ready(&mut self, name: String) {
@@ -573,16 +586,13 @@ impl Signals {
         let age = self
             .last_line
             .map_or(Duration::MAX, |at| now.saturating_duration_since(at));
-        if !pulling
-            || self
-                .incoming
-                .as_ref()
-                .is_some_and(|(_, until)| now >= *until)
-        {
-            self.incoming = None;
-        }
-        if self.incoming.is_some() {
-            return Some(Kind::Incoming);
+        match &self.incoming {
+            Some(PullLine::Pending(_, until)) if pulling && now < *until => {
+                return Some(Kind::Incoming);
+            }
+            Some(PullLine::Cancel(until)) if now < *until => return Some(Kind::CancelPull),
+            Some(PullLine::Sent) if pulling => {}
+            _ => self.incoming = None,
         }
         if age < SPACING {
             return None;
@@ -638,6 +648,8 @@ impl Signals {
         } else if kind == Kind::Zoned {
             self.crossing = CrossingCall::Sent;
         } else if kind == Kind::Incoming {
+            self.incoming = Some(PullLine::Sent);
+        } else if kind == Kind::CancelPull {
             self.incoming = None;
         } else if matches!(kind, Kind::Tanking | Kind::Pulling) {
             self.roles.said_tank |= kind == Kind::Tanking;
@@ -676,6 +688,7 @@ impl Signals {
         }
     }
 
+    #[cfg(test)]
     fn permits(
         &mut self,
         now: Instant,
@@ -683,19 +696,29 @@ impl Signals {
         essential: &[(&str, bool)],
         members: &[Member],
     ) -> bool {
+        self.mana_wait(now, hard, essential, members).is_none()
+    }
+
+    fn mana_wait(
+        &mut self,
+        now: Instant,
+        hard: bool,
+        essential: &[(&str, bool)],
+        members: &[Member],
+    ) -> Option<Wait> {
         self.refresh(members, now);
         if essential.is_empty() {
-            return true;
+            return None;
         }
         let mut any_caster = false;
         let mut silent_agent = false;
         let mut silent_person = false;
-        let mut low = false;
+        let mut low = None;
         for &(name, agent) in essential {
             let Some(member) = members.iter().find(|m| m.name.eq_ignore_ascii_case(name)) else {
                 self.check = None;
                 self.asking = false;
-                return false;
+                return Some(Wait::new("caster_missing"));
             };
             if !member.caster {
                 continue;
@@ -705,7 +728,9 @@ impl Signals {
                 .heard
                 .iter()
                 .find(|s| s.member == *member && matches!(s.kind, Kind::Low | Kind::Ready));
-            low |= status.is_some_and(|s| s.kind == Kind::Low);
+            if status.is_some_and(|s| s.kind == Kind::Low) {
+                low.get_or_insert(member.binding.0);
+            }
             let window = if agent { AGENT_ANSWERS } else { PERSON_ANSWERS };
             if !self
                 .check
@@ -717,19 +742,19 @@ impl Signals {
         }
         // Whoever is low says "ready" unasked, so asking again only fills
         // the chat.
-        if !hard || !any_caster || low {
+        if !hard || !any_caster || low.is_some() {
             self.check = None;
             self.asking = false;
-            self.unanswered = self.unanswered.filter(|_| !low);
-            return !low;
+            self.unanswered = self.unanswered.filter(|_| low.is_none());
+            return low.map(|id| Wait::actor("low_mana", id));
         }
         let Some(start) = self.check else {
             self.asking = true;
-            return false;
+            return Some(Wait::new("mana_check"));
         };
         let age = now.saturating_duration_since(start);
         if silent_agent && age < AGENT_ANSWERS || silent_person && age < PERSON_ANSWERS {
-            return false;
+            return Some(Wait::new("mana_check"));
         }
         self.check = None;
         if !silent_agent {
@@ -737,7 +762,7 @@ impl Signals {
         }
         // An old answer counts for nothing when the group was not ready to
         // go until now.
-        !silent_agent && age < AGENT_ANSWERS + PERSON_ANSWERS
+        (silent_agent || age >= AGENT_ANSWERS + PERSON_ANSWERS).then(|| Wait::new("mana_check"))
     }
 }
 
@@ -747,8 +772,17 @@ impl Host {
         if let Some(spawn) = self.world.spawn(id) {
             let name = eq_client_core::entities::display_name(&spawn.state.name);
             let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-            self.signals.incoming = Some((name.chars().take(80).collect(), now + SPACING));
+            self.signals.incoming = Some(PullLine::Pending(
+                name.chars().take(80).collect(),
+                now + SPACING,
+            ));
         }
+    }
+
+    pub(crate) fn cancel_pull_call(&mut self, now: Instant) {
+        // A withdrawal before the warning reached the outbox needs no reply.
+        self.signals.incoming = matches!(self.signals.incoming, Some(PullLine::Sent))
+            .then_some(PullLine::Cancel(now + SPACING));
     }
 
     pub(crate) fn heard_zoned(&self) -> bool {
@@ -925,11 +959,16 @@ impl Host {
             return false;
         };
         let text = match &self.signals.incoming {
-            Some((name, _)) if row.argument && !name.is_empty() => format!("{} {name}", row.words),
+            Some(PullLine::Pending(name, _)) if row.argument && !name.is_empty() => {
+                format!("{} {name}", row.words)
+            }
             _ => row.words.to_owned(),
         };
         // Compare the whole line, even across an intervening call about another creature.
-        let urgent = matches!(kind, Kind::Run | Kind::Incoming | Kind::Zoned);
+        let urgent = matches!(
+            kind,
+            Kind::Run | Kind::Incoming | Kind::CancelPull | Kind::Zoned
+        );
         if urgent {
             let recent = &mut self.signals.recent_urgent;
             recent.retain(|(at, _)| now.saturating_duration_since(*at) < SPACING);
@@ -968,7 +1007,7 @@ impl Host {
 
     pub(crate) fn finish_pull_calls(
         &mut self,
-        arrived: bool,
+        incoming: Option<(u16, u64)>,
         help_until: Option<((u16, u64), Instant)>,
     ) {
         self.signals.heard.retain_mut(|s| {
@@ -980,7 +1019,7 @@ impl Host {
                 // can extend the first deadline.
                 s.expires = s.expires.min(until);
             }
-            s.kind != Kind::Incoming || !arrived
+            s.kind != Kind::Incoming || Some(s.member.binding) == incoming
         });
     }
 
@@ -1010,6 +1049,19 @@ impl Host {
             away: s.away,
             mana: s.mana,
         })
+    }
+
+    pub(super) fn called_low(&self) -> bool {
+        self.signals.announced == Some(Kind::Low)
+    }
+
+    pub(crate) fn pull_holder(&self) -> super::Wait {
+        self.signals
+            .holds
+            .first()
+            .map_or(super::Wait::new("hold"), |(name, _)| {
+                self.member_wait("hold", name)
+            })
     }
 
     pub(crate) fn pulls_held(&mut self, now: Instant, pulling: bool) -> bool {
@@ -1073,11 +1125,16 @@ impl Host {
         });
     }
 
+    #[cfg(test)]
     pub(crate) fn mana_gate(&mut self, plan: &Plan, hard: bool, now: Instant) -> bool {
+        self.mana_wait(plan, hard, now).is_none()
+    }
+
+    pub(crate) fn mana_wait(&mut self, plan: &Plan, hard: bool, now: Instant) -> Option<Wait> {
         if self.controller.as_ref().is_some_and(|agent| {
             matches!(agent.goal(), eq_client_agent::GoalDirective::Rest { .. })
         }) {
-            return false;
+            return Some(Wait::new("resting"));
         }
         // The puller has only the roster and chat. Ask for a fresh ready
         // from the planned cleric before the first departure or after death.
@@ -1101,7 +1158,7 @@ impl Host {
                     .any(|s| s.member == member && s.kind == Kind::Ready && now < s.expires)
                 {
                     self.signals.asking = true;
-                    return false;
+                    return Some(Wait::actor("cleric_ready", member.binding.0));
                 }
                 self.signals.checked_cleric = Some(member.binding);
             }
@@ -1122,7 +1179,7 @@ impl Host {
             )
             .collect();
         self.signals
-            .permits(now, hard, &essential, &roster(&self.world))
+            .mana_wait(now, hard, &essential, &roster(&self.world))
     }
 }
 

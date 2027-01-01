@@ -1,0 +1,2 @@
+fixes:
+  - "Casters now sit between fights to recover mana until full without delaying a pull when ready. They stand when the current puller calls `inc` in group chat."

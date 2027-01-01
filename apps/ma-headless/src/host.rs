@@ -7,6 +7,8 @@ mod defense;
 mod healing;
 pub(crate) use healing::TANK_LIMIT;
 mod mana;
+mod waits;
+pub(crate) use waits::{Wait, WaitLog};
 mod motion;
 mod queue;
 mod ranged;
@@ -15,6 +17,7 @@ mod recovery;
 mod roots;
 mod shutdown;
 mod signals;
+pub(crate) use signals::has_mana;
 mod spells;
 pub(crate) mod split;
 #[cfg(test)]
@@ -378,6 +381,10 @@ impl Host {
                 }
                 _ => return,
             },
+            ClientEvent::Diagnostic(line) if line.starts_with("Rest position mismatch: host=") => {
+                eprintln!("slot {} {line}", self.slot);
+                return;
+            }
             ClientEvent::MovementPacketSnapshot { .. }
             | ClientEvent::Diagnostic(_)
             | ClientEvent::Gap(_)
@@ -399,14 +406,11 @@ impl Host {
 
     /// What this character has seen and heard in one admission.
     fn remember(&mut self, update: &WorldUpdate, afresh: bool, now: Instant) {
-        if let Some(healer) = &mut self.healer {
-            if afresh {
-                healer.reset();
-            } else {
-                healer.observe(&self.world, &self.motion.spells, update, now);
-            }
-        }
         if afresh {
+            if let Some(healer) = &mut self.healer {
+                healer.reset();
+            }
+            self.mana = mana::Mana::default();
             self.split = split::Split::default();
             self.roots = roots::Roots::default();
             self.swings.clear();
@@ -418,7 +422,13 @@ impl Host {
             if let Some(group) = &mut self.group {
                 group.reset_admission();
             }
-        } else if let Some(group) = &mut self.group {
+            return;
+        }
+        self.mana.observe(&self.world);
+        if let Some(healer) = &mut self.healer {
+            healer.observe(&self.world, &self.motion.spells, update, now);
+        }
+        if let Some(group) = &mut self.group {
             group.observe(self.slot, &self.world, update);
         } else if self.queue.group_managed {
             self.people.observe(&self.world, update, false);
@@ -904,33 +914,11 @@ impl Host {
     }
 
     pub(crate) fn camp_rested(&self, now: Instant) -> bool {
-        self.camp_member(now).is_some_and(|m| !m.fighting)
-            && self
-                .world
-                .observed_player_health()
-                .is_some_and(|hp| hp >= self.options.rest_below())
-            && self
-                .controller
-                .as_ref()
-                .is_some_and(|a| !a.resting_for_health())
-            && !self.world.attack().on()
-            && !self.world.attack_off_waits()
+        self.rest_wait(now).is_none()
     }
 
     pub(crate) fn ready_to_pull(&self, now: Instant) -> bool {
-        self.camp_rested(now)
-            && !self.recovery.pending()
-            && self.goal_bound
-            && self.camp_phase == Some(Phase::Hold)
-            && self.gap.is_none()
-            && self.controller.as_ref().is_some_and(|agent| {
-                agent.armed()
-                    && !agent.under_attack(&self.world, self.elapsed(now))
-                    && matches!(
-                        agent.base_goal(),
-                        eq_client_agent::GoalDirective::HoldCamp { .. }
-                    )
-            })
+        self.personal_wait(now).is_none()
     }
 
     pub fn camp_member(&self, now: Instant) -> Option<Member<'_>> {
@@ -1173,7 +1161,15 @@ impl Host {
         if reply.is_none() && !agent.setup_defending() {
             self.mana
                 .sample(self.slot, &self.world, &self.motion.spells, now);
-            agent.set_mana_percent(self.mana.percent);
+            let quiet = self.camp_phase == Some(Phase::Hold)
+                && self.mana.percent.is_some_and(|p| p < 100)
+                && self.cast.is_none()
+                && self.motion.at_rest()
+                && !self.world.attack_off_waits()
+                && !agent.under_attack(&self.world, elapsed)
+                && !agent.finishing_fight(&self.world, elapsed)
+                && agent.group_threats(&self.world, elapsed).next().is_none();
+            agent.set_camp_mana(self.mana.percent, quiet);
         }
         let frame = SimulationFrame {
             world: &mut self.world,

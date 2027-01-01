@@ -44,6 +44,7 @@ enum Selection {
 #[derive(Debug, Default)]
 pub struct HeuristicMeleePolicy {
     pub(crate) mana_rest: bool,
+    pub(crate) top_up: bool,
     pub(crate) healer: Option<bool>,
     scope: Option<Scope>,
     latest: Option<u64>,
@@ -503,6 +504,7 @@ impl HeuristicMeleePolicy {
             *self = Self {
                 scope: Some(scope),
                 mana_rest: self.mana_rest,
+                top_up: self.top_up,
                 healer: self.healer,
                 roots: std::mem::take(&mut self.roots),
                 ..Self::default()
@@ -525,6 +527,13 @@ impl HeuristicMeleePolicy {
         }) {
             self.confirmed = None;
         }
+        if self.can_meditate(obs) {
+            let mut idle = AgentIntent::default();
+            if obs.self_state.posture == PostureKind::Standing {
+                idle.combat.posture = Some(Pose::Sit);
+            }
+            return idle;
+        }
         if let Some(casting) = self.healer {
             return Self::support(obs, casting);
         }
@@ -542,6 +551,21 @@ impl HeuristicMeleePolicy {
             };
         }
         intent
+    }
+
+    fn can_meditate(&self, obs: &Obs) -> bool {
+        let me = &obs.self_state;
+        self.top_up
+            && matches!(obs.goal, Goal::HoldCamp { .. })
+            && matches!(self.selection, Selection::Ready)
+            && self.healer != Some(true)
+            && !me.status.stunned
+            && !me.status.unconscious
+            && !me.auto_attack_on
+            && matches!(me.posture, PostureKind::Standing | PostureKind::Sitting)
+            && !obs.goal_has_live_target
+            && !actors(obs).any(threatened_by)
+            && matches!(travel(obs), Motion::Idle)
     }
 
     fn settle(&mut self, obs: &Obs) {

@@ -1,0 +1,2 @@
+fixes:
+  - "A camp cleric can sit and recover instead of trying the same spell every second after the server reports too little mana."

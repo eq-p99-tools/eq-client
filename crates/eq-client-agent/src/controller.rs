@@ -240,9 +240,30 @@ impl AgentController {
         self.heuristic.healer = Some(casting);
     }
 
+    /// Local posture constraints for the host's low-mana diagnostics.
+    pub fn rest_hold(&self) -> Option<&'static str> {
+        if self.heuristic.healer == Some(true) {
+            Some("healer_busy")
+        } else if self.goals.hold.watching() {
+            Some("incoming_pull")
+        } else {
+            None
+        }
+    }
+
     /// Supply this character's own mana to the built-in rules only.
     pub fn set_mana_percent(&mut self, percent: Option<u8>) {
         self.goals.mana = percent.filter(|_| self.timeline.uses_heuristic());
+        self.heuristic.top_up = false;
+    }
+
+    /// At a quiet camp the built-in policy can sit without changing its
+    /// objective. A puller still needs its camp observation to find a pull.
+    pub fn set_camp_mana(&mut self, percent: Option<u8>, quiet: bool) {
+        self.set_mana_percent(percent);
+        self.heuristic.top_up = quiet
+            && !self.goals.hold.watching()
+            && self.goals.mana.is_some_and(|value| value < 100);
     }
 
     /// Changing the goal invalidates motion and any preceding policy decision.

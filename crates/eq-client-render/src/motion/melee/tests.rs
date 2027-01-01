@@ -1,5 +1,6 @@
 use super::*;
 use crate::controls_base::Interaction;
+use crate::motion::tests::Requests;
 use crate::{
     motion,
     online::{OnlineState, testing},
@@ -86,7 +87,7 @@ fn body(online: &OnlineState) -> Body {
     }
 }
 
-fn runtime() -> (App, std::sync::mpsc::Receiver<ClientCommand>) {
+fn runtime() -> (App, Requests) {
     let (mut app, rx) = motion::tests::fixture();
     motion::tests::ordinary_samples(&mut app);
     app.insert_resource(world(30.))
@@ -121,12 +122,10 @@ fn runtime() -> (App, std::sync::mpsc::Receiver<ClientCommand>) {
     app.world_mut()
         .resource_mut::<crate::outbox::Outbox>()
         .set_test_time(now);
-    (app, rx)
+    (app, Requests(rx))
 }
 
-fn moves(
-    rx: &std::sync::mpsc::Receiver<ClientCommand>,
-) -> Vec<Stamped<eq_client_core::MovementRequest>> {
+fn moves(rx: &Requests) -> Vec<Stamped<eq_client_core::MovementRequest>> {
     rx.try_iter()
         .filter_map(|command| match command {
             ClientCommand::Step(Stamped {
@@ -237,6 +236,10 @@ fn melee_positioning_replaces_the_released_keyboard_facing_owner() {
         .world_mut()
         .spawn((Interaction::None, crate::skinned::AttackButton))
         .id();
+    // The fixture's queue holds two commands. Take the rest report out, so the
+    // click's attack and the first step both fit.
+    app.update();
+    assert_eq!(moves(&rx), Vec::new());
     crate::clicks::testing::click(&mut app, attack);
     let sent = moves(&rx);
     assert_eq!(sent.len(), 1);
@@ -345,6 +348,7 @@ fn melee_received_target_loss_both_deaths_zone_and_off_stop_new_samples() {
     use crate::motion::latency_tests;
     for reason in 0..6 {
         let (mut app, rx, news) = latency_tests::timing_app();
+        let rx = Requests(rx);
         app.insert_resource(world(30.))
             .init_resource::<crate::hud::hotbar::Bindings>()
             .add_systems(
