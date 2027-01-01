@@ -70,43 +70,130 @@ fn bound() -> Party {
     p
 }
 
-#[test]
-fn neither_returnee_joins_one_survivor_fighting_three_creatures() {
+fn two_returnees() -> Party {
     let mut p = Party::setup(Some(&mut camp_floor()));
     for slot in [1, 2] {
         die(&mut p, slot, 1);
     }
     for slot in [1, 2] {
-        wake(&mut p, slot, WATCH);
+        wake(&mut p, slot, -248.);
         show(&mut p, slot, 0, 2.);
-        show(&mut p, slot, 3 - slot, WATCH);
-        hp(&mut p, slot, 3, 43, 90);
+        show(&mut p, slot, 3 - slot, -248.);
+        hp(&mut p, slot, 3, 43, 100);
+    }
+    p.step(3);
+    for slot in [1, 2] {
+        assert_eq!(p.slots[slot].host.camp_phase, Some(Phase::Return));
+    }
+    p
+}
+
+// Feed the walker its accepted step and the other observer the same position.
+fn walk_back(p: &mut Party, slot: usize, second: u64, y: f32) {
+    let position = WorldPosition {
+        x: 1.,
+        y,
+        z: 4.,
+        heading: 0.,
+    };
+    p.event(
+        slot,
+        second,
+        WorldEvent::MotionAnswer(Admitted {
+            session_id: 8,
+            event: MotionAnswer::Sent {
+                created: p.start + Duration::from_secs(second),
+                position,
+                refused: None,
+            },
+        }),
+    );
+    p.event(
+        3 - slot,
+        second,
+        WorldEvent::Position {
+            spawn_id: if slot == 1 { 44 } else { 90 },
+            position,
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+}
+
+fn assert_returning(p: &Party, slot: usize) {
+    let host = &p.slots[slot].host;
+    assert!(host.retreat.bound() && !host.retreat.before_return());
+    // The normal camp goal can engage an active attacker immediately
+    // (Hold) or walk to the anchor (Return). Neither defends the watch.
+    assert!(matches!(host.camp_phase, Some(Phase::Return | Phase::Hold)));
+}
+
+fn exchange_readiness(p: &mut Party, second: u64) {
+    let now = p.start + Duration::from_secs(second);
+    for slot in [1, 2] {
+        assert_eq!(p.slots[slot].host.camp_phase, Some(WAIT));
+        assert!(p.slots[slot].host.group_line(now, false));
+        assert!(
+            roles::lines(p, slot)
+                .iter()
+                .any(|line| line == "ready to return")
+        );
+    }
+    line_at(p, 1, "Tavi", "ready to return", second);
+    line_at(p, 2, "Tarin", "ready to return", second);
+    p.step(second + 1);
+    for slot in [1, 2] {
+        assert_returning(p, slot);
+    }
+}
+
+#[test]
+fn two_reinforce_one_survivor_against_three_attackers_only_after_both_arrive() {
+    let mut p = two_returnees();
+    walk_back(&mut p, 1, 15, WATCH);
+    for slot in [1, 2] {
         for id in 50..53 {
             let mut npc = attacker();
             npc.spawn_id = id;
-            p.event(slot, 3, WorldEvent::Spawns(vec![npc]));
+            p.event(slot, 15, WorldEvent::Spawns(vec![npc]));
+            p.swing(slot, 15, id, 43);
         }
+        hp(&mut p, slot, 15, 43, 90);
     }
-    for second in [3, 7, 11] {
-        for slot in [1, 2] {
-            for id in 50..53 {
-                p.swing(slot, second, id, 43);
-            }
-        }
-        p.step(second);
-        for slot in [1, 2] {
-            assert_eq!(p.slots[slot].host.camp_phase, Some(WAIT));
-            let now = p.start + Duration::from_secs(second);
-            assert!(!p.slots[slot].host.camp_member(now).unwrap().fighting);
-        }
+    p.step(15);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    assert!(!p.slots[1].host.retreat.call_at_watch());
+
+    walk_back(&mut p, 2, 22, -155.);
+    for slot in [1, 2] {
+        p.swing(slot, 22, 50, 43);
     }
-    let mut nearby = attacker();
-    nearby.spawn_id = 55;
-    nearby.position.y = WATCH;
-    p.event(1, 12, WorldEvent::Spawns(vec![nearby]));
-    p.swing(1, 12, 55, 9);
-    p.step(12);
-    let now = p.start + Duration::from_secs(12);
+    p.step(22);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    assert_eq!(p.slots[2].host.camp_phase, Some(Phase::Return));
+    assert!(!p.slots[1].host.retreat.call_at_watch());
+
+    walk_back(&mut p, 2, 27, WATCH);
+    for slot in [1, 2] {
+        for id in 50..53 {
+            p.swing(slot, 27, id, 43);
+        }
+        hp(&mut p, slot, 27, 43, 65);
+    }
+    p.step(27);
+    exchange_readiness(&mut p, 27);
+}
+
+#[test]
+fn a_returnee_defends_itself_while_waiting_at_the_watch() {
+    let mut p = bound();
+    p.step(3);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    attack_at(&mut p, 4, (55, 9), WATCH);
+    p.step(4);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    let now = p.start + Duration::from_secs(4);
     assert!(p.slots[1].host.camp_member(now).unwrap().fighting);
 }
 
@@ -114,6 +201,9 @@ fn neither_returnee_joins_one_survivor_fighting_three_creatures() {
 fn group_bars_show_two_fighters_or_five_quiet_seconds_even_without_swings() {
     for held in [false, true] {
         let mut p = bound();
+        // Keep a required companion out of sight so gathering cannot
+        // independently release the watcher after both bars arrive.
+        p.plan.essential_players.push("Guest".into());
         show(&mut p, 1, 0, 2.);
         show(&mut p, 1, 2, 3.);
         hp(&mut p, 1, 3, 43, 90);
@@ -214,46 +304,88 @@ fn a_later_death_restarts_the_one_wait_and_a_missing_peer_cannot_extend_it() {
 }
 
 #[test]
-fn two_walk_from_distant_bind_then_wait_even_when_the_survivor_takes_no_damage() {
-    let mut p = Party::setup(Some(&mut camp_floor()));
+fn two_reinforce_a_survivor_who_takes_no_damage_even_after_five_seconds() {
+    let mut p = two_returnees();
+    walk_back(&mut p, 1, 15, WATCH);
     for slot in [1, 2] {
-        die(&mut p, slot, 1);
-    }
-    for slot in [1, 2] {
-        wake(&mut p, slot, -248.);
-        show(&mut p, slot, 0, 2.);
-        show(&mut p, slot, 3 - slot, WATCH);
-        hp(&mut p, slot, 3, 43, 100);
         let mut enemy = attacker();
         enemy.name = "a_patrol003".into();
-        p.event(slot, 3, WorldEvent::Spawns(vec![enemy]));
+        p.event(slot, 15, WorldEvent::Spawns(vec![enemy]));
     }
-    p.step(3);
-    for slot in [1, 2] {
-        assert_eq!(p.slots[slot].host.camp_phase, Some(Phase::Return));
-        p.event(
-            slot,
-            15,
-            WorldEvent::MotionAnswer(Admitted {
-                session_id: 8,
-                event: MotionAnswer::Sent {
-                    created: p.start + Duration::from_secs(15),
-                    position: WorldPosition {
-                        x: 1.,
-                        y: WATCH,
-                        z: 4.,
-                        heading: 0.,
-                    },
-                    refused: None,
-                },
-            }),
-        );
-    }
-    for second in [15, 21, 30] {
+    for second in [15, 21] {
         p.step(second);
-        for slot in [1, 2] {
-            assert_eq!(p.slots[slot].host.camp_phase, Some(WAIT));
+        assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    }
+    walk_back(&mut p, 2, 30, WATCH);
+    p.step(30);
+    exchange_readiness(&mut p, 30);
+}
+
+#[test]
+fn one_returnee_goes_immediately_with_one_or_two_fighters_and_no_one_missing() {
+    for both in [false, true] {
+        let mut p = bound();
+        show(&mut p, 1, 0, 2.);
+        show(&mut p, 1, 2, 27.);
+        hp(&mut p, 1, 3, 43, 90);
+        hp(&mut p, 1, 3, 90, 100);
+        attack_at(&mut p, 3, (55, 43), 2.);
+        if both {
+            attack_at(&mut p, 3, (56, 90), 27.);
         }
+        p.step(3);
+        assert_returning(&p, 1);
+        assert!(!p.slots[1].host.retreat.call_at_watch());
+    }
+}
+
+#[test]
+fn the_last_possible_returnee_must_be_seen_alive_at_camp() {
+    let mut p = bound();
+    show(&mut p, 1, 0, 2.);
+    hp(&mut p, 1, 3, 43, 90);
+    attack_at(&mut p, 3, (55, 43), 2.);
+    // Missing, then visible with no group health, then confirmed alive.
+    p.step(3);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    show(&mut p, 1, 2, 27.);
+    p.step(4);
+    assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
+    hp(&mut p, 1, 5, 90, 100);
+    p.step(5);
+    assert_returning(&p, 1);
+}
+
+#[test]
+fn a_member_held_at_bind_is_waited_for_only_until_the_deadline() {
+    let mut p = two_returnees();
+    for session in &mut p.slots {
+        session.host.until = Some(p.start + Duration::from_secs(200));
+    }
+    p.event(
+        2,
+        4,
+        WorldEvent::ControlAnswer(Admitted {
+            session_id: 8,
+            event: ControlAnswer::Stun {
+                revision: 4,
+                state: StunState::Stunned,
+            },
+        }),
+    );
+    walk_back(&mut p, 1, 15, WATCH);
+    hp(&mut p, 1, 15, 90, 100);
+    let mut enemy = attacker();
+    enemy.name = "a_patrol003".into();
+    p.event(1, 15, WorldEvent::Spawns(vec![enemy]));
+    for second in [15, 21, 180, 181] {
+        p.step(second);
+        let expected = if second < 181 { WAIT } else { Phase::Return };
+        assert_eq!(p.slots[1].host.camp_phase, Some(expected), "{second}");
+        assert_eq!(
+            p.slots[2].host.camp_phase,
+            Some(Phase::Defend([1., -248., 4.]))
+        );
     }
 }
 
@@ -381,14 +513,19 @@ fn a_person_who_is_not_essential_counts_in_the_fight_at_camp() {
         if beside {
             attack_at(&mut p, 4, (56, 43), 2.);
         }
-        // The others are ready, but nobody walks into the guest's lone fight.
+        // Two camp fighters release immediately. A lone guest gets help
+        // as soon as the returning agents exchange readiness.
+        if beside {
+            assert_returning(&p, 1);
+            continue;
+        }
+        assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
         let now = p.start + Duration::from_secs(4);
         p.slots[1].host.group_line(now, false);
         line_at(&mut p, 1, "Rin", "ready to return", 4);
         line_at(&mut p, 1, "Tavi", "ready to return", 4);
         p.step(5);
-        let expected = if beside { Phase::Return } else { WAIT };
-        assert_eq!(p.slots[1].host.camp_phase, Some(expected), "{beside}");
+        assert_returning(&p, 1);
     }
 }
 

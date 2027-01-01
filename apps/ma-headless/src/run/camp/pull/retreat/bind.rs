@@ -281,14 +281,14 @@ impl Watch {
                 *since = (*since).max(at);
             }
         }
-        if engaged {
-            return false;
-        }
-        if occupied {
-            return self.quiet.is_some_and(|at| {
+        if !engaged
+            && self.quiet.is_some_and(|at| {
                 enemies.through.unwrap_or(now).saturating_duration_since(at) >= QUIET
-            });
+            })
+        {
+            return true;
         }
+        // Even a lone survivor can be reinforced once all returnees are here.
         self.together(host, plan, roster, point, now)
     }
 
@@ -309,12 +309,23 @@ impl Watch {
             let Some(key) = peer.spawn_id.zip(peer.revision) else {
                 return false;
             };
+            // Only a live, identified survivor with known health can be
+            // left out. A missing or dead member may still be on the way.
+            let Some(contact) = self.members.get(&key) else {
+                return false;
+            };
+            if contact.camp {
+                if contact.hp.is_none() {
+                    return false;
+                }
+                continue;
+            }
             // A companion can already be moving when the last reply arrives.
             // Only accept the reply for a live spawn we met here.
             if peer.pos.is_some_and(|p| arrived_at(p, point)) {
                 self.gathered.insert(key);
             }
-            if peer.hp_pct == Some(0) || !self.gathered.contains(&key) {
+            if !self.gathered.contains(&key) {
                 return false;
             }
             if agent {

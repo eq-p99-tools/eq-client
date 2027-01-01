@@ -265,11 +265,17 @@ An enemy inside the camp circle or unknown health at camp prevents a
 quiet return. A moving enemy's last position report limits how much
 quiet time the agent can verify.
 
-If nobody remains at camp, returning agents gather at the watching spot
-and say `ready to return` in group chat when they can move. They wait for
-each other's replies and for essential players to arrive. This signal
-leaves mana and pull holds alone. Each agent sets one limit for the whole
-return, `longest_wait_secs` (default 180) from the last death it observed.
+Otherwise, the returning members gather at the watching spot and go
+together even if one survivor is still fighting. Anyone seen alive at
+camp with known health is already accounted for. A lone returnee can
+therefore go immediately. A dead, missing or still walking companion
+is expected to arrive. Unknown health at camp also means waiting.
+Returning agents exchange `ready to return` in group chat once they can
+move. Essential players need only arrive. This signal leaves mana and
+pull holds alone.
+
+Each agent sets one limit for the whole return, `longest_wait_secs`
+(default 180) from the last death it observed.
 At that limit it logs `reason=longest_wait` and goes even if the fight
 still looks lost. Its own stun still prevents movement. Once it goes,
 it does not stop for a second check. The next pull still requires reunion.
