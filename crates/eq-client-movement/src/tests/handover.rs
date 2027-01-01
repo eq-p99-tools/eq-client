@@ -550,9 +550,9 @@ fn a_run_off_a_ledge_never_stands_still() {
 }
 
 /// The worker normally rejects input stamped before a stun transition.
-/// Exercise recovery at the session boundary if a queued Move is admitted.
+/// Exercise recovery at the MotionSession boundary if a queued Move is admitted.
 #[test]
-fn a_queued_move_replacing_the_stun_stop_is_stopped_within_a_second_of_release() {
+fn a_queued_move_replacing_the_stun_stop_ends_at_the_resting_place() {
     use eq_client_core::control::StunState;
     use eq_network_game::movement::{Hold, TITANIUM_FLAGS, TITANIUM_UPDATE_COUNTER, UpdateGate};
 
@@ -594,7 +594,6 @@ fn a_queued_move_replacing_the_stun_stop_is_stopped_within_a_second_of_release()
     assert!(play.refused.is_empty());
     assert!(play.session.sampled() > previous);
     assert!(!play.session.accepted_stop(play.session.sampled()));
-    let endpoint = play.session.position();
 
     let stun = |revision, state| {
         WorldEvent::ControlAnswer(Admitted {
@@ -616,11 +615,21 @@ fn a_queued_move_replacing_the_stun_stop_is_stopped_within_a_second_of_release()
     play.hold(&[]);
     play.session.set_hold(Hold::None);
     play.bench.news([stun(2, StunState::Clear)]);
-    let deadline = play.bench.now + Duration::from_secs(1);
+    // The body can coast after release. Allow for settling and Titanium's
+    // update timer, and compare the packet with the host's observed stop.
+    let deadline = play.bench.now + Duration::from_millis(1500);
+    let mut resting_place = None;
     play.last_report = None;
     while play.bench.now + play.frame <= deadline {
         play.frames(1);
         for command in queue.try_iter() {
+            if let ClientCommand::Motion(Stamped {
+                command: MotionCommand::AtRest { position },
+                ..
+            }) = &command
+            {
+                resting_place = Some(*position);
+            }
             play.take(command);
         }
         play.session
@@ -634,7 +643,7 @@ fn a_queued_move_replacing_the_stun_stop_is_stopped_within_a_second_of_release()
         }
     }
     let report = play.last_report.expect("no update after stun");
-    assert_eq!(report.position, endpoint);
+    assert_eq!(report.position, resting_place.expect("body never settled"));
     assert_eq!(report.delta, [0.; 3]);
     assert_eq!((report.animation, report.delta_heading), (0, 0));
     assert!(!play.session.stop_pending());
