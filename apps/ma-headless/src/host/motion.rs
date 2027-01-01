@@ -16,6 +16,31 @@ use eq_client_movement::{Controls, Placements, breath, melee::InputTrace, speed,
 use glam::Vec3;
 use std::time::{Duration, Instant};
 
+// Keep raw SDK errors out of the log. The label is diagnostic only.
+fn refusal_label(reason: &str) -> &'static str {
+    match reason {
+        "stale movement request" => "stale movement request",
+        "movement samples arrive too frequently" => "movement samples arrive too frequently",
+        text if text.starts_with("ground velocity ") => "ground velocity exceeds limit",
+        _ => "other",
+    }
+}
+
+#[test]
+fn refusal_labels_never_include_arbitrary_diagnostic_text() {
+    for reason in [
+        "stale movement request",
+        "movement samples arrive too frequently",
+    ] {
+        assert_eq!(refusal_label(reason), reason);
+    }
+    assert_eq!(
+        refusal_label("ground velocity 19 exceeds the 18 its last frame and input allow"),
+        "ground velocity exceeds limit"
+    );
+    assert_eq!(refusal_label("stale movement request: private"), "other");
+}
+
 /// The character's speed as a policy sees it: the whole way since the last
 /// decision. A frame's own speed covers half of that, and reads zero when the
 /// session's answer to a step falls into the other half.
@@ -284,6 +309,9 @@ impl Motion {
             self.controls.grant(grant, world.generation().root());
         }
         if let Some(moved) = changes.moved.as_ref() {
+            if let Some(reason) = moved.refused.as_deref() {
+                self.log_refusal(moved.created, now, reason);
+            }
             self.last_step = Some(now);
             self.controls
                 .answered(world.session_id(), moved, None, world.carriers());
@@ -297,6 +325,7 @@ impl Motion {
         }
         for reply in &changes.replies {
             if let Reply::MotionRefused { created, reason } = reply {
+                self.log_refusal(*created, now, reason);
                 self.controls.refuse_move(world, *created, reason);
                 if self.swim_stop == Some(*created) {
                     self.swim_stop = None;
@@ -320,6 +349,15 @@ impl Motion {
             self.start = Some(now);
             self.ground = None;
         }
+    }
+
+    fn log_refusal(&self, created: Instant, now: Instant, reason: &str) {
+        eprintln!(
+            "slot {} movement refused ({}) age_ms={}",
+            self.slot,
+            refusal_label(reason),
+            now.saturating_duration_since(created).as_millis()
+        );
     }
 
     /// Use the latest receipt before the next frame can propose a move.
