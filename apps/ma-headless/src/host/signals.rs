@@ -342,7 +342,11 @@ impl Signals {
         self.holds.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
         self.seen.retain(|n| !n.eq_ignore_ascii_case(name));
         self.checked_cleric = None;
-        self.heard.retain(|s| s.kind != Kind::Ready);
+        self.heard.retain(|s| match s.kind {
+            Kind::Ready => false,
+            Kind::AtWatch => !s.member.name.eq_ignore_ascii_case(name),
+            _ => true,
+        });
     }
 
     pub(super) fn receive(

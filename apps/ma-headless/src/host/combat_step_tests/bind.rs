@@ -101,7 +101,7 @@ fn returning_to(survivor_y: f32) -> Party {
     p
 }
 
-// Feed the walker its accepted step and the other observer the same position.
+// Feed the walker its accepted step and the other returnees the same position.
 fn walk_back(p: &mut Party, slot: usize, second: u64, y: f32) {
     let position = WorldPosition {
         x: 1.,
@@ -121,17 +121,21 @@ fn walk_back(p: &mut Party, slot: usize, second: u64, y: f32) {
             },
         }),
     );
-    p.event(
-        3 - slot,
-        second,
-        WorldEvent::Position {
-            spawn_id: RESPAWN[slot],
-            position,
-            velocity: [0.; 3],
-            forward: 0.,
-            turn: 0.,
-        },
-    );
+    for other in 0..3 {
+        if other != slot && p.slots[other].host.retreat.bound() {
+            p.event(
+                other,
+                second,
+                WorldEvent::Position {
+                    spawn_id: RESPAWN[slot],
+                    position,
+                    velocity: [0.; 3],
+                    forward: 0.,
+                    turn: 0.,
+                },
+            );
+        }
+    }
 }
 
 fn assert_returning(p: &Party, slot: usize) {
@@ -159,6 +163,117 @@ fn exchange_readiness(p: &mut Party, second: u64) {
     for slot in [1, 2] {
         assert_returning(p, slot);
     }
+}
+
+fn full_wipe() -> Party {
+    let mut p = Party::setup(Some(&mut camp_floor()));
+    for slot in [2, 1, 0] {
+        die(&mut p, slot, 1);
+    }
+    for slot in 0..3 {
+        wake(&mut p, slot, -248.);
+        for (other, id) in RESPAWN.into_iter().enumerate() {
+            if slot != other {
+                show_as(&mut p, slot, other, -248., id, 3);
+                hp(&mut p, slot, 3, id, 100);
+            }
+        }
+    }
+    p.step(3);
+    p
+}
+
+fn announce_arrival(p: &mut Party, slot: usize, second: u64, lost: bool) {
+    let now = p.start + Duration::from_secs(second);
+    assert!(p.slots[slot].host.group_line(now, false));
+    assert!(
+        roles::lines(p, slot)
+            .iter()
+            .any(|line| line == "ready to return")
+    );
+    if !lost {
+        for other in 0..3 {
+            if other != slot {
+                line_at(
+                    p,
+                    other,
+                    ["Rin", "Tarin", "Tavi"][slot],
+                    "ready to return",
+                    second,
+                );
+            }
+        }
+    }
+}
+
+fn staggered_arrivals(order: [usize; 3], spread: bool, lost: bool) {
+    let mut p = full_wipe();
+    let [first, next, last] = order;
+    // Translate the recorded stopping points onto the fixture's approach.
+    let mut points = [-425., -424.8, -425.9].map(|y| y + 330.);
+    let mut stops = [-422.6, -422.4, -423.5].map(|y| y + 330.);
+    if spread {
+        points[last] = WATCH;
+        stops[first] = WATCH + 3.3;
+        stops[next] = WATCH + 6.5;
+    }
+    for (slot, second) in [(first, 15), (next, 18)] {
+        walk_back(&mut p, slot, second, points[slot]);
+        p.step(second);
+        announce_arrival(&mut p, slot, second, lost && slot == next);
+        walk_back(&mut p, slot, second + 1, stops[slot]);
+        p.step(second + 1);
+    }
+    walk_back(&mut p, last, 20, points[last] - 40.);
+    p.step(20);
+    for slot in [first, next] {
+        assert!(p.slots[slot].host.retreat.before_return());
+    }
+    assert!(!p.slots[last].host.retreat.call_at_watch());
+    walk_back(&mut p, last, 21, points[last]);
+    p.step(21);
+    announce_arrival(&mut p, last, 21, false);
+    walk_back(&mut p, last, 22, stops[last]);
+    p.step(22);
+    for slot in order {
+        assert_returning(&p, slot);
+    }
+}
+
+#[test]
+fn three_coasting_returnees_leave_in_every_order_even_with_a_lost_call() {
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        staggered_arrivals(order, false, false);
+        staggered_arrivals(order, false, true);
+        staggered_arrivals(order, true, false);
+        staggered_arrivals(order, true, true);
+    }
+}
+
+#[test]
+fn a_dead_speakers_arrival_does_not_cover_their_next_life() {
+    let mut p = full_wipe();
+    walk_back(&mut p, 0, 15, WATCH);
+    p.step(15);
+    announce_arrival(&mut p, 0, 15, false);
+    line_at(&mut p, 0, "Tarin", "ready to return", 16);
+    p.step(16);
+    p.event(0, 17, roles::death(u32::from(RESPAWN[1])));
+    show_as(&mut p, 0, 1, WATCH - 40., 244, 18);
+    hp(&mut p, 0, 18, 244, 100);
+    walk_back(&mut p, 2, 18, WATCH);
+    p.step(18);
+    assert!(p.slots[0].host.retreat.before_return());
+    line_at(&mut p, 0, "Tarin", "ready to return", 19);
+    p.step(19);
+    assert_returning(&p, 0);
 }
 
 #[test]
@@ -196,7 +311,7 @@ fn two_reinforce_one_survivor_against_three_attackers_only_after_both_arrive() {
     }
     p.step(15);
     assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
-    assert!(!p.slots[1].host.retreat.call_at_watch());
+    assert!(p.slots[1].host.retreat.call_at_watch());
 
     walk_back(&mut p, 2, 22, -155.);
     for slot in [1, 2] {
@@ -205,7 +320,7 @@ fn two_reinforce_one_survivor_against_three_attackers_only_after_both_arrive() {
     p.step(22);
     assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
     assert_eq!(p.slots[2].host.camp_phase, Some(Phase::Return));
-    assert!(!p.slots[1].host.retreat.call_at_watch());
+    assert!(p.slots[1].host.retreat.call_at_watch());
 
     walk_back(&mut p, 2, 27, WATCH);
     for slot in [1, 2] {
@@ -265,7 +380,8 @@ fn group_bars_show_two_fighters_or_five_quiet_seconds_even_without_swings() {
 fn an_empty_camp_needs_the_group_at_watch_and_a_local_end_of_stun() {
     let mut p = bound();
     show(&mut p, 1, 0, WATCH);
-    show(&mut p, 1, 2, WATCH);
+    // A stale position leaves only the specific arrival call as evidence.
+    show(&mut p, 1, 2, WATCH - 40.);
     for (second, state) in [(3, StunState::Stunned), (12, StunState::Clear)] {
         p.event(
             1,
@@ -300,7 +416,7 @@ fn an_empty_camp_needs_the_group_at_watch_and_a_local_end_of_stun() {
             spawn_id: 43,
             position: WorldPosition {
                 x: 1.,
-                y: WATCH + 8.,
+                y: WATCH + 20.,
                 z: 4.,
                 heading: 0.,
             },
@@ -368,7 +484,7 @@ fn one_returnee_goes_immediately_with_one_or_two_fighters_and_no_one_missing() {
         }
         p.step(3);
         assert_returning(&p, 1);
-        assert!(!p.slots[1].host.retreat.call_at_watch());
+        assert!(p.slots[1].host.retreat.call_at_watch());
     }
 }
 
@@ -408,7 +524,7 @@ fn a_death_in_the_gap_before_spawns_return_is_detected_by_the_new_number() {
     hp(&mut p, 1, 4, RESPAWN[2], 100);
     p.step(4);
     assert_eq!(p.slots[1].host.camp_phase, Some(WAIT));
-    assert!(!p.slots[1].host.retreat.call_at_watch());
+    assert!(p.slots[1].host.retreat.call_at_watch());
 
     // A new number is fine once the companion is already back at camp.
     move_peer(&mut p, 5, RESPAWN[2], 27.);
