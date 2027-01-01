@@ -240,6 +240,17 @@ impl AgentController {
         self.heuristic.healer = Some(casting);
     }
 
+    /// Local posture constraints for the host's low-mana diagnostics.
+    pub fn rest_hold(&self) -> Option<&'static str> {
+        if self.heuristic.healer == Some(true) {
+            Some("healer_busy")
+        } else if self.goals.hold.watching() {
+            Some("incoming_pull")
+        } else {
+            None
+        }
+    }
+
     /// Supply this character's own mana to the built-in rules only.
     pub fn set_mana_percent(&mut self, percent: Option<u8>) {
         self.goals.mana = percent.filter(|_| self.timeline.uses_heuristic());

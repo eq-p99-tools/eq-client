@@ -189,6 +189,12 @@ fn gate_checks_the_support_health_visible_to_the_puller() {
             },
         );
         assert_eq!(matches!(party.tick(0), Phase::WalkOut(_)), percent == 70);
+        if percent == 69 {
+            assert_eq!(
+                party.pull.wait_reason(),
+                Some(crate::host::Wait::actor("support_health", 44))
+            );
+        }
     }
 }
 

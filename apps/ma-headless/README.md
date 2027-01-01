@@ -721,6 +721,37 @@ attacks for fifteen seconds. At stand-up it lists attackers still seen nearby
 separately from those whose departure or presence is unknown. An unconfirmed
 roll remains unknown.
 
+Casters use the inventory gauge's calculated maximum mana when its
+inputs are known. A positive value unchanged through 30 seconds of
+sitting without casting can establish full mana if that maximum is
+unknown or too high. With a known maximum the value must reach at
+least a quarter of it. Time standing still never counts toward this
+window.
+
+If the server refuses a spell for lack of mana, the cleric waits until
+its mana rises above the value at refusal before trying that spell on
+anyone. It can sit in the meantime or use a different affordable spell.
+Mana that is full, or that only rises while seated, may never pass that
+value, so the spell is tried again after 30 seconds in any case.
+
+In the run log, `pull_wait` shows what holds the next pull or which
+part of the walk is in progress. After a caster calls low mana,
+`mana_rest` shows whether it is sitting or what keeps it up. Each
+slot logs a line when the reason or member changes and `clear` when
+the wait ends, at most one line per second of each kind. A reason that
+lasts less than that can go unlogged. `spawn` is a local spawn number and `roster` is a
+one-based group position. Zero means the field does not apply or the
+identity is unavailable. These lines continue after recording stops.
+
+When the puller is ready to look, `looking_stale` means there was no
+observation in the last 250 ms. A fresh look reports `not_holding` for
+a different goal or `live_target` if the camp goal still has a living
+opponent. `none_seen` means no candidate from that look is still visible.
+If none qualify, the nearest rejected candidate supplies the spawn and
+reason. `all_skipped` means a previous failure, a deferred approach or
+another fight. `outside_plan` means inside camp or outside the planned
+areas or names. A valid candidate always takes priority.
+
 At a quiet camp, a cleric with a memorized direct heal uses the first
 single-target maximum-health buff it can cast. It checks itself and then
 nearby group members. Heals and cures come first. Each buff must leave

@@ -83,8 +83,113 @@ fn a_caster_needs_known_mana_before_answering_ready() {
         retreat::line_at(&mut p, 0, "Guest", "ready?", at);
         let host = &mut p.slots[0].host;
         host.mana.percent = percent;
-        host.group_line(p.start + Duration::from_secs(at), false);
+        let now = p.start + Duration::from_secs(at);
+        host.group_line(now, false);
+        host.log_rest(now);
+        assert_eq!(host.signals.rest_log.current().is_some(), at == 11);
+        if at == 11 {
+            host.controller.as_mut().unwrap().set_healer(true);
+            host.log_rest(now);
+            assert_eq!(
+                host.signals.rest_log.current(),
+                Some(crate::host::Wait::new("healer_busy"))
+            );
+            host.controller.as_mut().unwrap().set_healer(false);
+        }
         assert_eq!(roles::lines(&p, 0), [answer]);
+    }
+}
+
+fn sample_cleric(p: &mut Party, second: u64) -> Option<u8> {
+    let host = &mut p.slots[0].host;
+    host.mana.sample_with(
+        host.slot,
+        &host.world,
+        p.start + Duration::from_secs(second),
+        || {
+            Some(eq_client_movement::attributes::Maxima {
+                mana: 631,
+                endurance: 0,
+                known: true,
+            })
+        },
+    );
+    host.mana.percent
+}
+
+#[test]
+fn ready_requires_full_recovery_instead_of_a_flat_standing_mana_bar() {
+    use eq_client_core::PostureState::{Sitting, Standing};
+    for (mana, pose, seconds, percent, answer) in [
+        (227, Standing, 60, 35, "low mana, hold pulls"),
+        (631, Standing, 1, 100, "ready"),
+        (631, Sitting, 30, 100, "ready"),
+        (334, Sitting, 30, 100, "ready"),
+    ] {
+        let mut p = with_puller(2);
+        p.event(
+            0,
+            0,
+            WorldEvent::Posture {
+                spawn_id: 9,
+                posture: pose,
+            },
+        );
+        p.event(0, 0, WorldEvent::Mana(mana));
+        assert_eq!(
+            sample_cleric(&mut p, 0),
+            Some(u8::try_from(mana * 100 / 631).unwrap())
+        );
+        retreat::line_at(&mut p, 0, "Guest", "ready?", seconds);
+        assert_eq!(sample_cleric(&mut p, seconds), Some(percent));
+        p.slots[0]
+            .host
+            .group_line(p.start + Duration::from_secs(seconds), false);
+        assert_eq!(roles::lines(&p, 0), [answer]);
+    }
+}
+
+#[test]
+fn a_brief_stand_or_cast_between_samples_restarts_the_seated_window() {
+    use eq_client_core::{
+        PostureState::{Sitting, Standing},
+        SpellUpdate,
+    };
+    for casting in [false, true] {
+        let mut p = with_puller(2);
+        let pose = |posture| WorldEvent::Posture {
+            spawn_id: 9,
+            posture,
+        };
+        p.event(0, 0, pose(Sitting));
+        p.event(0, 0, WorldEvent::Mana(334));
+        assert_eq!(sample_cleric(&mut p, 0), Some(52));
+        if casting {
+            p.event(
+                0,
+                25,
+                WorldEvent::Spell(SpellUpdate::Began {
+                    caster_id: 9,
+                    spell_id: 73,
+                    duration_ms: 1000,
+                }),
+            );
+            p.event(
+                0,
+                26,
+                WorldEvent::Spell(SpellUpdate::Interrupted {
+                    caster_id: 9,
+                    message_id: 439,
+                    caster_name: None,
+                }),
+            );
+        } else {
+            p.event(0, 25, pose(Standing));
+            p.event(0, 26, pose(Sitting));
+        }
+        assert_eq!(sample_cleric(&mut p, 30), Some(52));
+        assert_eq!(sample_cleric(&mut p, 59), Some(52));
+        assert_eq!(sample_cleric(&mut p, 60), Some(100));
     }
 }
 

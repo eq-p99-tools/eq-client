@@ -295,6 +295,11 @@ impl Host {
         };
         if let Some(healer) = &mut self.healer {
             healer.completed(attempt.target, result, now);
+            if result == ResultOfCast::NoMana
+                && let Some(mana) = self.world.vitals().mana
+            {
+                healer.insufficient_mana(attempt.spell, mana, now);
+            }
         }
         let key = (attempt.target, attempt.revision.unwrap_or_default());
         let spell = attempt.spell;

@@ -70,6 +70,11 @@ impl PullHold {
         self
     }
 
+    /// The incoming pull requires standing by instead of resting.
+    pub(crate) fn watching(&self) -> bool {
+        self.mode == PullMode::Watch
+    }
+
     pub(crate) fn veto(&self, id: u16, revision: u64, hitting_me: bool) -> bool {
         self.mode == PullMode::Retreat
             || (self.mode == PullMode::Returning || !hitting_me)

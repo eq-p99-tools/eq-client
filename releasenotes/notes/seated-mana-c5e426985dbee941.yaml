@@ -1,0 +1,2 @@
+fixes:
+  - "A camp caster no longer calls ready just because its mana stayed unchanged while standing."

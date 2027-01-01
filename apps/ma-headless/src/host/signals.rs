@@ -1,6 +1,6 @@
 //! Only displayed group speech from current members reaches the rules.
 //! Crossing reports and explicit pull holds or releases can cross zones.
-use super::{ClientWorld, Host, Instant, Sender, WorldUpdate};
+use super::{ClientWorld, Host, Instant, Sender, Wait, WorldUpdate};
 use crate::run::camp::Plan;
 use eq_client_agent::SignalOrigin as Origin;
 use eq_client_agent::{AgentEvent, ChatChannel, CombatRequest, SocialAction, observed_roster};
@@ -227,6 +227,7 @@ enum AdmissionRoster {
 
 #[derive(Default)]
 pub(super) struct Signals {
+    pub(super) rest_log: super::WaitLog,
     at_watch: Option<Instant>,
     heard: Vec<Signal>,
     awaiting: Vec<String>,
@@ -676,6 +677,7 @@ impl Signals {
         }
     }
 
+    #[cfg(test)]
     fn permits(
         &mut self,
         now: Instant,
@@ -683,19 +685,29 @@ impl Signals {
         essential: &[(&str, bool)],
         members: &[Member],
     ) -> bool {
+        self.mana_wait(now, hard, essential, members).is_none()
+    }
+
+    fn mana_wait(
+        &mut self,
+        now: Instant,
+        hard: bool,
+        essential: &[(&str, bool)],
+        members: &[Member],
+    ) -> Option<Wait> {
         self.refresh(members, now);
         if essential.is_empty() {
-            return true;
+            return None;
         }
         let mut any_caster = false;
         let mut silent_agent = false;
         let mut silent_person = false;
-        let mut low = false;
+        let mut low = None;
         for &(name, agent) in essential {
             let Some(member) = members.iter().find(|m| m.name.eq_ignore_ascii_case(name)) else {
                 self.check = None;
                 self.asking = false;
-                return false;
+                return Some(Wait::new("caster_missing"));
             };
             if !member.caster {
                 continue;
@@ -705,7 +717,9 @@ impl Signals {
                 .heard
                 .iter()
                 .find(|s| s.member == *member && matches!(s.kind, Kind::Low | Kind::Ready));
-            low |= status.is_some_and(|s| s.kind == Kind::Low);
+            if status.is_some_and(|s| s.kind == Kind::Low) {
+                low.get_or_insert(member.binding.0);
+            }
             let window = if agent { AGENT_ANSWERS } else { PERSON_ANSWERS };
             if !self
                 .check
@@ -717,19 +731,19 @@ impl Signals {
         }
         // Whoever is low says "ready" unasked, so asking again only fills
         // the chat.
-        if !hard || !any_caster || low {
+        if !hard || !any_caster || low.is_some() {
             self.check = None;
             self.asking = false;
-            self.unanswered = self.unanswered.filter(|_| !low);
-            return !low;
+            self.unanswered = self.unanswered.filter(|_| low.is_none());
+            return low.map(|id| Wait::actor("low_mana", id));
         }
         let Some(start) = self.check else {
             self.asking = true;
-            return false;
+            return Some(Wait::new("mana_check"));
         };
         let age = now.saturating_duration_since(start);
         if silent_agent && age < AGENT_ANSWERS || silent_person && age < PERSON_ANSWERS {
-            return false;
+            return Some(Wait::new("mana_check"));
         }
         self.check = None;
         if !silent_agent {
@@ -737,7 +751,7 @@ impl Signals {
         }
         // An old answer counts for nothing when the group was not ready to
         // go until now.
-        !silent_agent && age < AGENT_ANSWERS + PERSON_ANSWERS
+        (silent_agent || age >= AGENT_ANSWERS + PERSON_ANSWERS).then(|| Wait::new("mana_check"))
     }
 }
 
@@ -1012,6 +1026,19 @@ impl Host {
         })
     }
 
+    pub(super) fn called_low(&self) -> bool {
+        self.signals.announced == Some(Kind::Low)
+    }
+
+    pub(crate) fn pull_holder(&self) -> super::Wait {
+        self.signals
+            .holds
+            .first()
+            .map_or(super::Wait::new("hold"), |(name, _)| {
+                self.member_wait("hold", name)
+            })
+    }
+
     pub(crate) fn pulls_held(&mut self, now: Instant, pulling: bool) -> bool {
         let s = &mut self.signals;
         s.ask_hold = s.holds.iter().map(|&(_, since)| since).find(|&since| {
@@ -1073,11 +1100,16 @@ impl Host {
         });
     }
 
+    #[cfg(test)]
     pub(crate) fn mana_gate(&mut self, plan: &Plan, hard: bool, now: Instant) -> bool {
+        self.mana_wait(plan, hard, now).is_none()
+    }
+
+    pub(crate) fn mana_wait(&mut self, plan: &Plan, hard: bool, now: Instant) -> Option<Wait> {
         if self.controller.as_ref().is_some_and(|agent| {
             matches!(agent.goal(), eq_client_agent::GoalDirective::Rest { .. })
         }) {
-            return false;
+            return Some(Wait::new("resting"));
         }
         // The puller has only the roster and chat. Ask for a fresh ready
         // from the planned cleric before the first departure or after death.
@@ -1101,7 +1133,7 @@ impl Host {
                     .any(|s| s.member == member && s.kind == Kind::Ready && now < s.expires)
                 {
                     self.signals.asking = true;
-                    return false;
+                    return Some(Wait::actor("cleric_ready", member.binding.0));
                 }
                 self.signals.checked_cleric = Some(member.binding);
             }
@@ -1122,7 +1154,7 @@ impl Host {
             )
             .collect();
         self.signals
-            .permits(now, hard, &essential, &roster(&self.world))
+            .mana_wait(now, hard, &essential, &roster(&self.world))
     }
 }
 
