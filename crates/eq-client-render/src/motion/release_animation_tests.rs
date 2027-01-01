@@ -109,7 +109,6 @@ fn observe(app: &App, root: Entity, awaiting_sample: bool, result: &mut Replay) 
 
 fn replay(walking: bool, delay: usize, baseline: bool) -> Replay {
     let (mut app, requests, news) = timing_app();
-    let requests = super::tests::Requests(requests);
     let root = model(&mut app);
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
