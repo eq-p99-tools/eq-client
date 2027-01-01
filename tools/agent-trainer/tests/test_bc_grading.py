@@ -668,7 +668,8 @@ def test_not_measurable_does_not_stop_play_and_shows_combined_not_a_clean_measur
     assert run.train is not None and run.train.preplay_grading is not None
     assert not_measurable_bars(run.heldout.preplay_grading)
     assert run.heldout.preplay_grading.bars_passed["passed_all"] is None
-    assert run.heldout.preplay_grading.may_play is True
+    # On this tiny 8-tick run NO bar reached `min_events=10`, so `may_play` must be False!
+    assert run.heldout.preplay_grading.may_play is False
     assert run.verdict_plus_select_not_a_clean_measure is not None
     combined_grade = run.verdict_plus_select_not_a_clean_measure.preplay_grading
     assert combined_grade is not None
@@ -680,7 +681,7 @@ def test_not_measurable_does_not_stop_play_and_shows_combined_not_a_clean_measur
         run.heldout.preplay_grading, run.train.preplay_grading, combined=combined_grade
     )
     assert "not a clean measure" in table
-    assert "does not stop play" in table
+    assert "NO (no bar could be measured)" in table
     assert "auto_attack_flip_streak" in table
 
     out_json = tmp_path / "grade_with_select.json"
@@ -705,8 +706,68 @@ def test_not_measurable_does_not_stop_play_and_shows_combined_not_a_clean_measur
         ]
     )
     loaded = json.loads(out_json.read_text(encoding="utf-8"))
-    assert loaded["heldout"]["preplay_grading"]["may_play"] is True
+    assert loaded["heldout"]["preplay_grading"]["may_play"] is False
     assert loaded["verdict_plus_select_not_a_clean_measure"] is not None
+
+
+def test_may_play_false_when_no_bar_measurable_and_true_when_partial_bars_pass() -> None:
+    """`may_play` is False if zero bars are measurable, True if >=1 bar passes and none fail."""
+    mob_a = make_actor(spawn_id=701, revision=1, distance=8.0, hp_pct=80)
+    cfg = BCTrainConfig(burn_in=0, train_len=24, device="cpu", use_bf16=False)
+
+    # 1) Empty / unmeasurable recording (all Idle, zero combat events): every bar None -> False!
+    empty_frames = [
+        _make_frame(_make_obs(tick_ms=1000 + t * 100, goal_kind="HoldCamp"), tick_id=t + 1)
+        for t in range(4)
+    ]
+    empty_ep = prepare_episode((1, 1, 1), empty_frames, cfg, is_group=True)
+    empty_pred = EpisodeActionPredictions.empty(len(empty_frames))
+    empty_pred.mode_valid[:] = True
+    empty_pred.ptr_valid[:] = True
+    empty_pred.atk_valid[:] = True
+    empty_pred.ab_valid[:] = True
+    empty_pred.pos_valid[:] = True
+    rep_empty = compute_preplay_grading_report([empty_ep], [empty_pred])
+    assert all(v is None for v in rep_empty.bars_passed.values())
+    assert rep_empty.may_play is False
+    assert "NO (no bar could be measured)" in format_preplay_grading_comparison(rep_empty)
+
+    # 2) Recording with 10 matched AttackOn toggles (auto_attack & auto_attack_extra pass) and
+    # zero Taunts / zero multi-target choices (other bars None) -> partial pass allows play!
+    frames = []
+    for t in range(20):
+        toggle_on = t % 2 == 0
+        obs = _make_obs(
+            tick_ms=1000 + t * 100,
+            role="MainTank",
+            goal_kind="HoldCamp",
+            nearby=(mob_a,),
+            target=mob_a,
+            auto_attack_on=not toggle_on,
+        )
+        frames.append(
+            _make_frame(
+                obs,
+                agent_id=1,
+                tick_id=t + 1,
+                auto_attack=True if toggle_on else None,
+            )
+        )
+    ep = prepare_episode((1, 1, 1), frames, cfg, is_group=True)
+    pred = EpisodeActionPredictions.empty(len(frames))
+    pred.mode_valid[:] = True
+    pred.ptr_valid[:] = True
+    pred.atk_valid[:] = True
+    pred.ab_valid[:] = True
+    pred.pos_valid[:] = True
+    pred.atk_pred[:] = ep.auto_attack
+    rep_partial = compute_preplay_grading_report([ep], [pred])
+    assert rep_partial.bars_passed["auto_attack"] is True
+    assert rep_partial.bars_passed["auto_attack_extra"] is True
+    assert rep_partial.bars_passed["taunt_1s_recall"] is None
+    assert rep_partial.bars_passed["passed_all"] is None
+    assert rep_partial.may_play is True
+    assert "does not stop play" in format_preplay_grading_comparison(rep_partial)
 
 
 def test_grade_bc_cli_and_side_by_side_formatter(tmp_path: Path) -> None:

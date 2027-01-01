@@ -552,6 +552,12 @@ def evaluate_preplay_quality_bars(
     return checks
 
 
+def _may_play_from_bars(bars_passed: dict[str, bool | None]) -> bool:
+    """Allow play when at least one bar was measured and no measurable bar failed."""
+    individual = [v for k, v in bars_passed.items() if k != "passed_all"]
+    return any(v is True for v in individual) and all(v is not False for v in individual)
+
+
 def compute_preplay_grading_report(
     episodes: Sequence[PreparedEpisode],
     ep_preds: Sequence[EpisodeActionPredictions],
@@ -580,7 +586,7 @@ def compute_preplay_grading_report(
         excluded_post_death_return_ticks=excluded_ticks,
         bars=bars,
         bars_passed=bars_passed,
-        may_play=bars_passed["passed_all"] is not False,
+        may_play=_may_play_from_bars(bars_passed),
     )
 
 
@@ -726,10 +732,13 @@ def format_preplay_grading_comparison(
     lines.append(f"  Bars on the held-out runs (at least {heldout.bars.min_events} events each):")
     lines.extend(f"    {name:28s} {words[ok]}" for name, ok in heldout.bars_passed.items())
     unmeasurable = not_measurable_bars(heldout)
+    has_failure = any(v is False for k, v in heldout.bars_passed.items() if k != "passed_all")
     if heldout.may_play:
         play_note = "YES (some bars not measurable; does not stop play)" if unmeasurable else "YES"
-    else:
+    elif has_failure:
         play_note = "NO (at least one measurable bar FAILED)"
+    else:
+        play_note = "NO (no bar could be measured)"
     lines.append(f"    {'may_play':28s} {play_note}")
 
     if combined is not None and unmeasurable:
