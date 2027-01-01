@@ -6,6 +6,7 @@
 //! their place (labelled departure `card-list-names-driver`).
 use crate::theme;
 use bevy::{prelude::*, render::renderer::RenderAdapterInfo};
+use eq_client_core::graphics_card::held_off;
 use wgpu::{AdapterInfo, DeviceType};
 
 /// The list, by the name the skins give it.
@@ -40,6 +41,9 @@ pub(crate) fn fill(
     }
 }
 
+/// What the list adds for a card whose driver the heavy shaders crash.
+const HELD: &str = "No Better Water or Rich Lighting: they crash this driver";
+
 /// What the list says of this card.
 fn lines(card: &AdapterInfo) -> Vec<String> {
     let work = if card.device_type == DeviceType::Cpu {
@@ -60,9 +64,11 @@ fn lines(card: &AdapterInfo) -> Vec<String> {
         .into_iter()
         .find(|said| !said.is_empty())
         .map(|version| format!("Driver {version}"));
+    let held = (!held_off(&crate::graphics_card::card(card)).is_empty()).then(|| HELD.to_owned());
     [card.name.clone(), work.to_owned(), library.to_owned()]
         .into_iter()
         .chain(driver)
+        .chain(held)
         .filter(|line| !line.is_empty())
         .collect()
 }
@@ -105,5 +111,17 @@ mod tests {
             ]
         );
         assert_eq!(lines(&card("", "")).len(), 3);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_list_says_when_this_card_goes_without_the_heavy_shaders() {
+        let pascal = AdapterInfo {
+            vendor: 0x10de,
+            device: 0x1b81,
+            ..card("NVIDIA", "580.196.07")
+        };
+        assert_eq!(lines(&pascal).last().map(String::as_str), Some(HELD));
+        assert_eq!(lines(&pascal).len(), 5);
     }
 }

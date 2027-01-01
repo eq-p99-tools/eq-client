@@ -611,7 +611,9 @@ pub fn gather(
         .is_some_and(|sky| crate::daylight::follows_day(&sky));
     state.curve = (state.interior && !daylit).then_some(tuning.tone);
     let presentation = options.options.presentation;
+    // Shadows alone draw with the same shader, so they go with it.
     let shadows_only = !state.active
+        && !options.held(eq_client_core::qol::Fix::RichLighting)
         && presentation.shadows
         && presentation.shadow_clip > 0
         && lighting::in_scene(scene.as_deref(), world)

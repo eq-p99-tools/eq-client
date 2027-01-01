@@ -568,6 +568,8 @@ returns to its chosen position when there is room again.
 | Use Picks Nearest | `use_picks_nearest` | Off | Lets the Use key use the nearest door, item on the ground or world container within reach, wherever you face, as this client used to. The original client uses only what lies at the centre of the view: the first character there, else a door (read R49-19) |
 | Use Items While Singing | `use_items_while_singing` | Off | Lets a Bard use an item's click effect while singing. One click stops the song, uses the item and starts the same song again; the song is silent meanwhile. The original client asks you to stop singing first. |
 
+On Linux with NVIDIA's own driver, GeForce 10 series and other Pascal cards keep Better Water and Rich Lighting off, whatever their saved choice or `--force-qol` says: drawing them faults the card and can end the desktop session (seen on a GTX 1070 with driver 580.196.07). Shadows then shade nothing that Rich Lighting's shader would draw. The saved choices are kept for other machines, chat says why at each world entry, and so does the card's list under Display → Advanced.
+
 For testing, launch with `--force-qol show_fps` to keep Show FPS on over saved
 choices. The persisted option key is `show_fps`. `EQ_FPS` and `EQ_FRAME_LOG`
 remain presence-based overrides: even an empty value or `0` forces the meter

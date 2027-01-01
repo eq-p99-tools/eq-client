@@ -21,6 +21,7 @@ pub mod environment;
 pub mod file_names;
 pub mod gaps;
 mod generations;
+pub mod graphics_card;
 pub mod ground;
 pub mod hotbar;
 pub mod locks;

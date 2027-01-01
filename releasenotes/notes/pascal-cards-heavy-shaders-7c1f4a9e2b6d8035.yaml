@@ -1,0 +1,3 @@
+---
+fixes:
+  - "On Linux with a GeForce 10 series card, the client no longer faults the graphics card and takes the desktop down: **Better Water** and **Rich Lighting** stay off there, and chat says so."

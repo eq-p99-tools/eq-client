@@ -1176,3 +1176,53 @@ fn initial_interface_scale_leaves_existing_files_and_launch_defaults_alone() {
         assert_eq!(std::fs::read(&file).unwrap(), bytes);
     }
 }
+
+#[test]
+fn a_held_off_setting_stays_off_and_the_saved_choice_is_kept() {
+    use eq_client_core::qol::Fix;
+    let directory = crate::profile_files::Scratch::new();
+    let mut saved = Options::default();
+    saved.qol.set(Fix::BetterWater, true);
+    saved.qol.set(Fix::RichLighting, true);
+    std::fs::write(directory.0.join("options.txt"), saved.text()).unwrap();
+    let mut app = app(&directory.0);
+    // Even a launch that forces it on gives way to the card.
+    let mut state = OptionsState::new(&Options::default())
+        .kept_in(Some(&directory.0))
+        .forcing(&[Fix::RichLighting]);
+    state.hold_off(&[Fix::BetterWater, Fix::RichLighting]);
+    assert!(!state.options.qol.on(Fix::BetterWater), "before any load");
+    assert!(!state.options.qol.on(Fix::RichLighting), "before any load");
+    app.insert_resource(state);
+    app.update();
+    enter(&mut app, 1, "Example");
+    app.update();
+    for fix in [Fix::BetterWater, Fix::RichLighting] {
+        let state = app.world().resource::<OptionsState>();
+        assert!(!state.options.qol.on(fix), "{fix:?} in effect");
+        assert!(!state.read(&saved.text()).qol.on(fix), "{fix:?} as read");
+        let checkbox = app
+            .world_mut()
+            .spawn((OptionCheckbox(Toggle::Qol(fix)), Interaction::None))
+            .id();
+        crate::clicks::testing::click(&mut app, checkbox);
+        let state = app.world().resource::<OptionsState>();
+        assert!(!state.options.qol.on(fix), "{fix:?} after a click");
+    }
+    app.world_mut()
+        .resource_mut::<OptionsState>()
+        .options
+        .wheel_zoom = false;
+    app.update();
+    for file in ["options.txt", "options-ExampleWorld-Example.txt"] {
+        let Ok(text) = std::fs::read_to_string(directory.0.join(file)) else {
+            continue;
+        };
+        let kept = Options::read(&text, Options::default());
+        assert!(kept.qol.on(Fix::BetterWater), "{file}");
+        assert!(kept.qol.on(Fix::RichLighting), "{file}");
+    }
+    let own =
+        std::fs::read_to_string(directory.0.join("options-ExampleWorld-Example.txt")).unwrap();
+    assert!(!Options::read(&own, Options::default()).wheel_zoom);
+}

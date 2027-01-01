@@ -109,6 +109,7 @@ pub(crate) use eq_client_state::generations;
 mod game_commands;
 mod give;
 pub(crate) use eq_client_world::ground;
+mod graphics_card;
 mod group;
 mod guild;
 mod hud;
@@ -604,6 +605,7 @@ fn assemble(
     window_size::launch(&mut app);
     loading::install(&mut app);
     device_pixels::install(&mut app);
+    graphics_card::install(&mut app);
     install_overlays(&mut app);
     install_script(&mut app, (steps, follow), online);
     script::pointer::install(&mut app);
