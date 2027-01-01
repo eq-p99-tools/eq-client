@@ -2636,6 +2636,8 @@ class _Changes:
     """One kind of choice: its state, the policy's last change of it, and the changes undone."""
 
     window_ms: int
+    # What a pause looks like: not attacking, standing. Nothing else may pass for one.
+    rest: Any = _UNKNOWN
     state: Any = _UNKNOWN
     last: tuple[Any, int] | None = None
     undone: int = 0
@@ -2687,7 +2689,7 @@ class _Changes:
         if self.state is _UNKNOWN:
             self.state = new
         elif new != self.state:
-            if allow_pause:
+            if allow_pause and new == self.rest:
                 self.pending_pause = (self.state, self.last, new, tick_ms)
                 return
             if (
@@ -2714,8 +2716,9 @@ def _measure_segment_flickers(
     opponent is an ordinary kill. Ticks with `stunned` are left out (keeping the state from before
     the stun). A pause of at most one tick that directly follows a change of target or the end of a
     stun and then goes on with the same thing is recorded as an uncounted pause (preserving the
-    pre-pause state); anything longer counts as flicker. Ticks without an answer in time
-    (`fallback_tick`) hold no choice of movement. Non-playing ticks (dead, unconscious, or
+    pre-pause state); anything longer counts as flicker, and so does one tick of attacking or moving
+    between two of rest. Ticks without an answer in time (`fallback_tick`) hold no choice of
+    movement, but they make a pause longer than one tick. Non-playing ticks (dead, unconscious, or
     post-death walk-back), `SelfDied` / `SelfRespawned` / `ZoneChanged`, and jumps in time start
     everything afresh.
     """
@@ -2724,7 +2727,8 @@ def _measure_segment_flickers(
             f"playing_flags length ({len(playing_flags)}) must match frames ({len(frames)})"
         )
 
-    attack, target, movement = (_Changes(window_ms) for _ in range(3))
+    attack, target = _Changes(window_ms, rest=False), _Changes(window_ms)
+    movement = _Changes(window_ms, rest="Idle")
     prev_frame: TrajectoryFrame | None = None
     prev_tick_ms: int | None = None
     prev_target: int | None = None
@@ -2822,7 +2826,9 @@ def _measure_segment_flickers(
                 attack.choose(cmd_atk, tick_ms, allow_pause=allow_pause)
 
         # Movement: fallback ticks hold no choice; otherwise resolve pending pause & apply choice.
-        if not frame.fallback_tick:
+        if frame.fallback_tick:
+            movement._commit_pause()
+        else:
             loco_kind = str(frame.intent.locomotion.kind)
             if movement.pending_pause is not None:
                 if not movement.resolve_pause(loco_kind):

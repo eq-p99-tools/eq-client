@@ -448,7 +448,7 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
         # - Target: 401 -> 402 at t=2200, 402 -> 401 at t=2800 (dt=600ms <=1000ms) => +1!
         # - Then server drops attack without command at t=4500, policy turns on at t=4800 => 0!
         #   Then 401 -> 402 at t=4500, 402 -> 403 at t=4800 (3-way progression) => 0!
-        #   Then AttackOff at t=6100 (dt=1300ms >1000ms) => 0!
+        #   Then AttackOff and Idle at t=7100 (1300 and 1600ms, both >1000ms) => 0!
         _frame(
             slot=1,
             tick_id=0,
@@ -528,7 +528,7 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
             cmd_atk=None,
             obs_tgt=402,
             cmd_tgt=None,
-            loco_kind="Idle",
+            loco_kind="StickTarget",
         ),
         _frame(
             slot=1,
@@ -538,7 +538,7 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
             cmd_atk=True,
             obs_tgt=402,
             cmd_tgt=TargetAction(kind="Select", spawn_id=403, revision=1),
-            loco_kind="Idle",
+            loco_kind="StickTarget",
         ),
         _frame(
             slot=1,
@@ -678,6 +678,27 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
                 (200, 402, False, None, None, None, True),
                 (300, 402, False, None, True, 402, True),
                 (400, 402, True, None, None, 402, True),
+            ],
+            (1, 0, 1),
+        ),
+        (
+            "a pause after a change of target that a late answer makes two ticks long IS counted",
+            [
+                (0, 401, True, None, None, 401, True),
+                (100, 401, True, 402, False, None, True),
+                (200, 402, False, None, None, None, False),
+                (300, 402, False, None, True, 402, True),
+                (400, 402, True, None, None, 402, True),
+            ],
+            (1, 0, 1),
+        ),
+        (
+            "one tick of attacking and moving after a change of target is no pause",
+            [
+                (0, 401, False, None, None, None, True),
+                (100, 401, False, 402, True, 402, True),
+                (200, 402, True, None, False, None, True),
+                (300, 402, False, None, None, None, True),
             ],
             (1, 0, 1),
         ),
