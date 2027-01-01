@@ -3153,6 +3153,16 @@ fn phases(reads: &InputReads, writes: &mut InputWrites) {
     observe_rest(reads, writes, &settled);
 }
 
+/// The worker checks exact equality. Keep the body's representation of
+/// equivalent headings, but let the worker see a genuine facing mismatch.
+fn rest_heading(body: f32, steering: f32) -> f32 {
+    if arc(steering, body) == 0. {
+        body
+    } else {
+        steering
+    }
+}
+
 /// Report the body's own state, independently of which owner last moved it.
 /// Neither a full queue nor a worker refusal consumes a pending stop.
 fn observe_rest(reads: &InputReads, writes: &mut InputWrites, ready: &ready::Ready) {
@@ -3213,9 +3223,7 @@ fn observe_rest(reads: &InputReads, writes: &mut InputWrites, ready: &ready::Rea
         }
         player.position
     };
-    // A stationary body's local facing may differ from the last report.
-    // Let the worker compare it and diagnose a mismatch without turning.
-    position.heading = controls.steering_heading(player.position);
+    position.heading = rest_heading(position.heading, controls.steering_heading(player.position));
     let Some(session_id) = world.session_id() else {
         return;
     };
