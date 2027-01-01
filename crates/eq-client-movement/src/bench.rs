@@ -68,6 +68,8 @@ pub(crate) struct Sent {
     pub(crate) late: Cell<Duration>,
     queue: RefCell<Option<mpsc::SyncSender<ClientCommand>>>,
     commands: RefCell<Vec<ClientCommand>>,
+    // Keep observations separate from the proposals awaiting receipts.
+    pub(crate) rest: RefCell<Option<ClientCommand>>,
     refusals: RefCell<Vec<Refusal>>,
 }
 
@@ -92,7 +94,12 @@ impl Sender for Sent {
                 mpsc::TrySendError::Disconnected(_) => Refusal::Ended,
             });
         }
-        self.commands.borrow_mut().push(command);
+        if matches!(&command, ClientCommand::Motion(m) if matches!(m.command, eq_client_core::movement::MotionCommand::AtRest { .. }))
+        {
+            *self.rest.borrow_mut() = Some(command);
+        } else {
+            self.commands.borrow_mut().push(command);
+        }
         Ok(())
     }
 

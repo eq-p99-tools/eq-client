@@ -225,6 +225,10 @@ impl Basis {
 }
 
 impl Stride {
+    pub(super) fn stationary(&self) -> bool {
+        self.speed == 0. && self.untold.is_none()
+    }
+
     /// Goes on from `place`, which is the last of these, or a frame that
     /// told the session nothing new.
     pub(crate) const fn new(place: WorldPosition, bases: Vec<Basis>) -> Self {
