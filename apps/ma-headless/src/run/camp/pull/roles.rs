@@ -57,9 +57,8 @@ impl Host {
     }
 
     // Never infer from another session being ready that we can see the
-    // tank or other essential members back at the anchor. An agent stands
-    // once it has recovered. A person may sit through a whole camp and
-    // says so when low.
+    // tank or other essential members back at the anchor. Casters can sit
+    // even when ready. Their group lines tell us when mana is low.
     pub(super) fn support_wait(
         &self,
         plan: &Plan,
@@ -93,7 +92,10 @@ impl Host {
                 |hp| hp > 0 && hp >= self.rest_below(),
             ) {
                 "support_health"
-            } else if !may_sit && world.posture(id) == Some(eq_client_core::PostureState::Sitting) {
+            } else if !may_sit
+                && !crate::host::has_mana(row.class_id)
+                && world.posture(id) == Some(eq_client_core::PostureState::Sitting)
+            {
                 "support_sitting"
             } else if world
                 .spawn(id)

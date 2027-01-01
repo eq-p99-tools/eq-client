@@ -36,9 +36,13 @@ struct Party {
 fn add_party(rig: &mut Rig, slot: u32, walking: bool, puller_class: u8) {
     let names = ["Rin", "Tarin", "Tavi"].map(String::from);
     rig.host.group.as_mut().unwrap().agents = names.to_vec();
+    add_members(rig, slot, walking, puller_class, names);
+}
+
+fn add_members(rig: &mut Rig, slot: u32, walking: bool, puller_class: u8, names: [String; 3]) {
     rig.receive(ClientEvent::World(WorldEvent::Group(
         eq_client_core::group::GroupUpdate::Members {
-            leader: "Rin".into(),
+            leader: names[0].clone(),
             members: names.to_vec(),
         },
     )));

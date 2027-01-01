@@ -267,6 +267,18 @@ impl Pair {
 }
 
 #[test]
+fn a_partial_bar_above_the_low_mark_needs_no_low_call() {
+    let mut signals = Signals::default();
+    let now = Instant::now();
+    for mana in [50, 56, 75, 90, 99, 100] {
+        assert_eq!(
+            signals.outgoing(now, Some(mana), (50, 90), false, None),
+            None
+        );
+    }
+}
+
+#[test]
 fn a_caster_that_has_just_spoken_still_answers_the_check() {
     let mut pair = Pair::new();
     // Back over the limit at 60 s, it says so and is asked at once.
@@ -305,7 +317,9 @@ fn inc_keeps_a_multiword_name_and_does_not_answer_a_mana_check() {
     assert!(!s.permits(now, true, TEAM, &roster));
     s.listen(&roster, ChatChannel::Group, "Cleric", "inc", now);
     assert!(s.heard[0].argument.is_none());
-    s.refresh(&roster, now + Duration::from_secs(60));
+    s.refresh(&roster, now + Duration::from_secs(94));
+    assert_eq!(s.heard.len(), 1);
+    s.refresh(&roster, now + Duration::from_secs(95));
     assert!(s.heard.is_empty());
 }
 
@@ -314,7 +328,10 @@ fn an_incoming_call_bypasses_spacing_but_cannot_outlive_the_pull() {
     let now = Instant::now();
     let mut s = Signals::default();
     s.sent(Kind::Check, now);
-    s.incoming = Some(("a patrol".into(), now + Duration::from_secs(15)));
+    s.incoming = Some(PullLine::Pending(
+        "a patrol".into(),
+        now + Duration::from_secs(15),
+    ));
     assert_eq!(
         s.outgoing(now + Duration::from_secs(1), None, (50, 80), true, None),
         Some(Kind::Incoming)

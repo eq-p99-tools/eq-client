@@ -345,6 +345,67 @@ fn line(party: &mut Party, second: u64, text: &str) {
 }
 
 #[test]
+fn a_seated_warrior_still_holds_the_pull() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    party.event(
+        0,
+        0,
+        WorldEvent::Posture {
+            spawn_id: 44,
+            posture: PostureState::Sitting,
+        },
+    );
+    assert_eq!(party.tick(0), Phase::Hold);
+    assert_eq!(
+        party.pull.wait_reason(),
+        Some(crate::host::Wait::actor("support_sitting", 44))
+    );
+    party.event(
+        0,
+        1,
+        WorldEvent::Posture {
+            spawn_id: 44,
+            posture: PostureState::Standing,
+        },
+    );
+    assert!(matches!(party.retry(1), Phase::WalkOut(_)));
+}
+
+#[test]
+fn a_seated_cleric_can_be_ready_but_a_low_mana_call_still_holds_the_pull() {
+    let mut party = with_healer(false);
+    party.event(
+        0,
+        0,
+        WorldEvent::Posture {
+            spawn_id: 90,
+            posture: PostureState::Sitting,
+        },
+    );
+    line(&mut party, 0, "low mana, hold pulls");
+    assert_eq!(party.tick(0), Phase::Hold);
+    line(&mut party, 1, "ready");
+    party.event(
+        0,
+        1,
+        WorldEvent::HealthPercent {
+            spawn_id: 90,
+            percent: 40,
+        },
+    );
+    assert_eq!(party.retry(1), Phase::Hold);
+    party.event(
+        0,
+        2,
+        WorldEvent::HealthPercent {
+            spawn_id: 90,
+            percent: 100,
+        },
+    );
+    assert!(matches!(party.retry(2), Phase::WalkOut(_)));
+}
+
+#[test]
 fn even_an_easy_pull_needs_fresh_cleric_readiness_after_a_group_death() {
     let mut party = with_healer(false);
     let ready = |p: &mut Party, second| {

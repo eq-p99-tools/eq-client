@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The pulled creature died or left view.
+pub(super) const LOST: &str = "target lost";
 const RETRY: Duration = Duration::from_secs(10);
 const FAILED_PULL: Duration = Duration::from_secs(60);
 // A creature that crosses the edge of range must not end an episode on
@@ -229,7 +231,7 @@ impl Target {
         world: &ClientWorld,
         now: Instant,
     ) -> Result<WorldPosition, &'static str> {
-        let position = self.position(world).ok_or("target lost")?;
+        let position = self.position(world).ok_or(LOST)?;
         if host.sight.claimed(self.key, now) {
             return Err("claimed");
         }
@@ -458,9 +460,14 @@ impl Track {
         self.withdrawals.push(line);
     }
 
-    pub(super) fn return_failed(&mut self, slot: u32, reason: &str) {
+    pub(super) fn return_failed(&mut self, host: &mut Host, now: Instant, reason: &str) {
         if matches!(self.walk, Walk::Home { .. }) {
-            self.withdraw(slot, reason);
+            self.withdraw(host.slot, reason);
+            // A puller who is hurt, held up or timed out can still be followed.
+            // Only a creature that is gone ends the warning.
+            if reason == LOST {
+                host.cancel_pull_call(now);
+            }
         }
     }
 
@@ -673,6 +680,7 @@ impl Track {
                     {
                         self.failed.insert(*target, now + FAILED_PULL);
                     }
+                    host.cancel_pull_call(now);
                     return self.cancel(host.slot, now, "no response");
                 }
                 // The normal return handles inner arrival and blocked arrivals.

@@ -337,6 +337,7 @@ impl Host {
             ResultOfCast::NoLineOfSight
             | ResultOfCast::OutOfRange
             | ResultOfCast::Resisted
+            | ResultOfCast::NoMana
             | ResultOfCast::Refused(_)
             | ResultOfCast::TimedOut => 60,
             _ => return,

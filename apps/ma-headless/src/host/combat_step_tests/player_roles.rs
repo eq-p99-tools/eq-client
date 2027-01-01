@@ -417,10 +417,10 @@ fn watch_expires_without_sending_the_tank_out() {
     let mut p = far(100., 100);
     hp(&mut p, 1, 1, 9, 20);
     line_at(&mut p, 1, "Guest", "inc", 1);
-    for t in [2, 60, 61] {
+    for t in [2, 61, 95, 96] {
         p.tick(t);
         let step = decision(&mut p, 1, t);
-        assert_eq!(matches!(step.obs.goal, GoalDirective::Rest { .. }), t == 61);
+        assert_eq!(matches!(step.obs.goal, GoalDirective::Rest { .. }), t == 96);
         assert!(!step.obs.goal_has_live_target);
     }
 }

@@ -438,8 +438,8 @@ impl Host {
             && self.group_recovered(plan, now)
     }
 
-    // As before a pull, agents stand after resting. A person can stay
-    // seated through the whole camp and ask for a hold in group chat.
+    // Optional mana recovery is only for holding camp. At the retreat
+    // point agents still stand after resting. A person can stay seated.
     // Only people the plan needs are waited for while low on health.
     fn group_recovered(&self, plan: &Plan, now: Instant) -> bool {
         self.pull_world(now).is_some_and(|world| {
