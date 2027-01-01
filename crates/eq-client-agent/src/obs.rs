@@ -275,6 +275,9 @@ pub enum AgentEvent {
         damage: i32,
         /// The hit arose from melee combat.
         is_melee: bool,
+        /// Damage returned by a shield. Older observations lack this evidence.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_damage_shield: bool,
     },
     /// Recognized feedback about a gameplay action.
     ActionFeedback(FeedbackKind),

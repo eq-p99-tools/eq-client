@@ -326,26 +326,35 @@ fn point_floor(collision: &CollisionWorld, point: Vec3) -> Option<f32> {
     collision.ground(point, FLOOR_MARGIN, point_height_allowance())
 }
 
-/// The walking destination for a stationary sighting. Keep the reported
-/// height when no floor is close enough, so point navigation can refuse it.
+/// The puller's destination for a stationary sighting. Prefer the actor's
+/// own footing. For a suspended target try the first place below it that
+/// holds a player of this `height`, floor or water, and leave route safety
+/// and progress to the usual walk.
 #[must_use]
 pub fn spawn_waypoint(
     world: &ClientWorld,
     client: InstalledClient,
-    collision: &CollisionWorld,
+    (collision, height): (&CollisionWorld, f32),
     target: &eq_client_core::SpawnState,
 ) -> WorldPosition {
     let position = target.position;
     let (soles, reach) = actor_soles(world, client, collision, target, position);
     let goal = floor_below(collision, soles, reach);
-    if collision.ground(goal, FLOOR_MARGIN, FLOOR_MARGIN).is_some() {
-        WorldPosition {
-            z: goal.y,
-            ..position
-        }
+    let z = if collision.ground(goal, FLOOR_MARGIN, FLOOR_MARGIN).is_some() {
+        goal.y
     } else {
-        position
-    }
+        // Start at the reported position so we cannot skip a bridge above
+        // the inferred soles. With no surface, retain the ordinary point check.
+        let reported = Vec3::from_array(render_position(position));
+        let floor = collision.ground(reported, FLOOR_MARGIN, 32_767.);
+        let below = reported.with_y(floor.unwrap_or(position.z));
+        // Water on the way down carries the puller: never dive for the bed.
+        collision
+            .water_entry(reported, below, height)
+            .unwrap_or(below)
+            .y
+    };
+    WorldPosition { z, ..position }
 }
 
 /// The local swimmer and the scene used to check an opponent's footing.
@@ -1149,7 +1158,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hanging_orc_uses_the_top_floor_but_not_the_storey_below_or_open_air() {
+    fn a_pull_uses_the_first_floor_below_even_above_normal_standing_height() {
         let (session, _) = actor();
         let mut orc = session.world.spawn(2).unwrap().state.clone();
         orc.race = 54;
@@ -1171,21 +1180,56 @@ mod tests {
         faces.extend(platform(0.));
         let both = CollisionWorld::new(faces).unwrap();
         let point = |floor: &CollisionWorld, actor: &eq_client_core::SpawnState| {
-            spawn_waypoint(&session.world, InstalledClient::Titanium, floor, actor)
+            let ground = (floor, BODY.height);
+            spawn_waypoint(&session.world, InstalledClient::Titanium, ground, actor)
         };
         let goal = point(&both, &orc);
         assert_eq!([goal.x, goal.y, goal.z], [292.1, -392.1, 0.]);
-        assert!(
-            point_floor(
-                &lower,
-                Vec3::from_array(render_position(point(&lower, &orc)))
-            )
-            .is_none()
-        );
-        orc.position.z = 21.;
-        assert!(
-            point_floor(&both, Vec3::from_array(render_position(point(&both, &orc)))).is_none()
-        );
+        // Only the lower storey exists here. A fixed point still refuses
+        // this height, but a sighting gives the puller a floor to try.
+        assert!(point_floor(&lower, Vec3::from_array(render_position(orc.position))).is_none());
+        assert!((point(&lower, &orc).z + 12.).abs() < 0.001);
+        orc.position.z = -2.;
+        assert!((point(&both, &orc).z + 12.).abs() < 0.001);
+        let mut seed = 19_u32;
+        for _ in 0..256 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            orc.position.z = 8. + f32::from((seed >> 24) as u8) / 8.;
+            // The bridge beats the floor beneath it, even for a high flyer.
+            assert!(point(&both, &orc).z.abs() < 0.001);
+        }
+        orc.position.x += 80.;
+        assert_eq!(point(&both, &orc).z, orc.position.z);
+    }
+
+    #[test]
+    fn a_pull_over_deep_water_swims_at_the_surface_not_to_the_bed() {
+        let (session, _) = actor();
+        let mut fish = session.world.spawn(2).unwrap().state.clone();
+        fish.position = at(0.);
+        let bed = Vec3::from_array(render_position(fish.position)).with_y(-120.);
+        let faces = solid_box(bed - Vec3::new(40., 1., 40.), bed + Vec3::new(40., 0., 40.));
+        let lake = |liquid| {
+            CollisionWorld::new(faces.clone())
+                .unwrap()
+                .with_liquids(crate::tests::Pool { top: 0., liquid })
+        };
+        let water = lake(eq_client_core::movement::Liquid::Water);
+        let goal = |fish: &eq_client_core::SpawnState, lake: &CollisionWorld| {
+            let ground = (lake, BODY.height);
+            spawn_waypoint(&session.world, InstalledClient::Titanium, ground, fish).z
+        };
+        // A swimmer is met where it is, a flyer from the water under it.
+        fish.position.z = -30.;
+        assert_eq!(goal(&fish, &water), -30.);
+        for height in [-1., 3., 15., 90.] {
+            fish.position.z = height;
+            let feet = goal(&fish, &water);
+            assert!((-BODY.height..0.).contains(&feet), "{height}: {feet}");
+        }
+        // Only water carries a swimmer.
+        let lava = lake(eq_client_core::movement::Liquid::Lava);
+        assert!((goal(&fish, &lava) + 120.).abs() < 0.001);
     }
 
     #[test]

@@ -1,0 +1,2 @@
+fixes:
+  - "The main tank can rejoin helpers fighting an enemy with a damage shield. Damage returned by the shield no longer restarts the two-second wait."

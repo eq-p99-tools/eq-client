@@ -6,7 +6,7 @@ use crate::{AgentEvent, ChatChannel, FeedbackKind, LatestVictims};
 use eq_client_core::{
     SpawnKind, WorldEvent, WorldUpdate,
     chat::{ChannelName, ChatLine, Source},
-    combat::{Damage, DamageOutcome, SPELL_DAMAGE_KIND},
+    combat::{DAMAGE_SHIELD_KINDS, Damage, DamageOutcome, SPELL_DAMAGE_KIND},
     tongues::{self, Hearing},
     world::{Changes, ClientWorld, Notice, Party, Reset},
 };
@@ -296,6 +296,7 @@ fn combat(
         defender_id,
         damage,
         is_melee,
+        is_damage_shield: DAMAGE_SHIELD_KINDS.contains(&hit.kind),
     })
 }
 
@@ -484,6 +485,31 @@ mod tests {
         for kind in [2, 3, 26, 28, 38, 52, 77] {
             feed.game(strike(7, kind, DamageOutcome::Hit(1)));
             assert_eq!(feed.victim(0), None, "damage type {kind}");
+        }
+    }
+
+    #[test]
+    fn only_shield_records_mark_the_return_damage_on_the_wire() {
+        let mut feed = Feed::new();
+        for kind in DAMAGE_SHIELD_KINDS.chain([4, SPELL_DAMAGE_KIND]) {
+            feed.game(strike(9, kind, DamageOutcome::Hit(3)));
+            let events = feed.ring.drain().unwrap();
+            let [event] = events.as_slice() else {
+                panic!("expected one hit for {kind}")
+            };
+            let bytes = rmp_serde::to_vec_named(event).unwrap();
+            let wire: serde_json::Value = rmp_serde::from_slice(&bytes).unwrap();
+            let hit = &wire["CombatHit"];
+            assert_eq!(hit["attacker_id"], 8);
+            assert_eq!(hit["defender_id"], 9);
+            assert_eq!(hit["damage"], 3);
+            assert_eq!(hit["is_melee"], kind == 4);
+            assert_eq!(
+                hit.get("is_damage_shield")
+                    .and_then(serde_json::Value::as_bool),
+                (244..=249).contains(&kind).then_some(true)
+            );
+            assert_eq!(&rmp_serde::from_slice::<AgentEvent>(&bytes).unwrap(), event);
         }
     }
 

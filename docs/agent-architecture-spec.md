@@ -584,6 +584,9 @@ pub enum AgentEvent {
         defender_id: Option<u16>,
         damage: i32,
         is_melee: bool,
+        // True only for a shield return. Omitted when false in v1 maps.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_damage_shield: bool,
     },
     ActionFeedback(FeedbackKind),
     ActorDied { spawn_id: u16, was_target: bool },

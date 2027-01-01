@@ -881,11 +881,11 @@ impl Host {
             && self.motion.clear_shot(&self.world, key, now)
     }
 
-    pub(crate) fn walk_failed(&self) -> bool {
-        matches!(
-            self.camp_phase,
-            Some(Phase::WalkOut(_) | Phase::Tag(..) | Phase::Return)
-        ) && self.motion.walk_failed()
+    pub(crate) fn walk_failure(&self) -> Option<&'static str> {
+        match self.camp_phase {
+            Some(Phase::WalkOut(_) | Phase::Tag(..) | Phase::Return) => self.motion.walk_failure(),
+            _ => None,
+        }
     }
 
     pub(crate) fn approach_deferred(&self, key: (u16, u64), now: Instant) -> bool {

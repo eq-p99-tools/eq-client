@@ -197,6 +197,15 @@ impl Host {
         )
     }
 
+    // The same members must recover after a retreat and return after a death.
+    // Anyone's explicit hold still gates departure separately in pulls_held.
+    fn waits_for_recovery(&self, plan: &Plan, name: &str) -> bool {
+        self.agents
+            .iter()
+            .chain(&plan.essential_players)
+            .any(|member| member.eq_ignore_ascii_case(name))
+    }
+
     fn regrouped(&self, plan: &Plan, now: Instant) -> bool {
         let Some(world) = self.pull_world(now) else {
             return false;
@@ -213,15 +222,18 @@ impl Host {
         self.camp_member(now)
             .is_some_and(|me| !self.camp_fighting(&me, now) && plan.at_camp(me.position))
             && world.group().is_some()
-            && roster.iter().all(|row| {
-                match row.spawn_id.and_then(|id| world.spawn(id)) {
-                    Some(member) => {
-                        row.hp_pct != Some(0) && plan.sees_at_camp(member.state.position)
+            && roster
+                .iter()
+                .filter(|row| self.waits_for_recovery(plan, &row.name))
+                .all(|row| {
+                    match row.spawn_id.and_then(|id| world.spawn(id)) {
+                        Some(member) => {
+                            row.hp_pct != Some(0) && plan.sees_at_camp(member.state.position)
+                        }
+                        // Someone in another zone is only waited for after a death.
+                        None => !self.retreat.fell(&row.name),
                     }
-                    // Someone in another zone is only waited for after a death.
-                    None => !self.retreat.fell(&row.name),
-                }
-            })
+                })
     }
 
     fn start_retreat(&mut self, plan: &Plan, now: Instant, here: [f32; 3]) {
@@ -382,12 +394,16 @@ impl Host {
                     if self.retreat.fell(&row.name) || row.hp_pct == Some(0) {
                         return true;
                     }
-                    let named =
-                        |names: &[String]| names.iter().any(|n| n.eq_ignore_ascii_case(&row.name));
-                    let agent = named(&self.agents);
-                    let low = row.hp_pct.is_some_and(|hp| hp < self.rest_below());
-                    !(agent && row.spawn_id.is_some_and(sits)
-                        || low && (agent || named(&plan.essential_players)))
+                    if row.hp_pct.is_some_and(|hp| hp < self.rest_below())
+                        && self.waits_for_recovery(plan, &row.name)
+                    {
+                        return false;
+                    }
+                    !row.spawn_id.is_some_and(sits)
+                        || !self
+                            .agents
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(&row.name))
                 })
         })
     }

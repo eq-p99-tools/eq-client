@@ -118,35 +118,49 @@ fn thirty_closer_guards_do_not_hide_a_planned_goblin_from_the_puller() {
 
 #[test]
 fn a_hanging_patrol_gets_a_walkable_destination_without_changing_the_spawn() {
-    let mut party = Party::setup(Some(&mut camp_floor()));
-    party.event(
-        0,
-        0,
-        WorldEvent::Position {
-            spawn_id: 42,
-            position: WorldPosition {
-                x: 30.,
-                y: 60.,
-                z: 6.75,
-                heading: 0.,
+    for height in [6.75, 10.125] {
+        let mut party = Party::setup(Some(&mut camp_floor()));
+        party.event(
+            0,
+            0,
+            WorldEvent::Position {
+                spawn_id: 42,
+                position: WorldPosition {
+                    x: 30.,
+                    y: 60.,
+                    z: height,
+                    heading: 0.,
+                },
+                velocity: [0.; 3],
+                forward: 0.,
+                turn: 0.,
             },
-            velocity: [0.; 3],
-            forward: 0.,
-            turn: 0.,
-        },
-    );
-    assert!(matches!(party.tick(0), Phase::WalkOut([30., 60., z]) if z.abs() < 0.001));
-    assert_eq!(
-        party.slots[0]
-            .host
-            .world
-            .spawn(42)
-            .unwrap()
-            .state
-            .position
-            .z,
-        6.75
-    );
+        );
+        assert!(matches!(party.tick(0), Phase::WalkOut([30., 60., z]) if z.abs() < 0.001));
+        assert_eq!(
+            party.slots[0]
+                .host
+                .world
+                .spawn(42)
+                .unwrap()
+                .state
+                .position
+                .z,
+            height
+        );
+    }
+}
+
+fn plan_with_a_second_patrol() -> crate::run::camp::Plan {
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["spawns"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "position":[0,-80,4],"radius":5,"names":["a_bandit"]
+        }));
+    serde_json::from_value(plan).unwrap()
 }
 
 #[test]
@@ -162,15 +176,7 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
     .collect();
     let mut cache = zone::cache::tests::meshed_zone(faces);
     let mut party = Party::setup(Some(&mut cache));
-    let mut plan: serde_json::Value =
-        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
-    plan["spawns"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({
-            "position":[0,-80,4],"radius":5,"names":["a_bandit"]
-        }));
-    party.plan = serde_json::from_value(plan).unwrap();
+    party.plan = plan_with_a_second_patrol();
     let near = Phase::WalkOut([30., 60., 0.]);
     assert_eq!(party.tick(0), near);
     let jobs = std::sync::Arc::new(eq_client_movement::fixtures::HeldRoutes::default());
@@ -223,7 +229,7 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
         }
         host.advance(now);
         jobs.run();
-        if host.walk_failed() {
+        if host.walk_failure().is_some() {
             break;
         }
     }
@@ -231,6 +237,10 @@ fn a_wall_skips_only_the_nearer_patrol_for_one_minute() {
     assert_eq!(party.tick(1), Phase::Return);
     party.walk_to(2, 1., 2.);
     assert_eq!(party.tick(2), Phase::Hold);
+    let lines = &party.pull.tracks[0].withdrawals;
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].starts_with("slot 1 withdrew pull target=42 stage=out reason="));
+    assert!(!lines[0].ends_with("no progress"));
     assert_eq!(party.retry(10), Phase::Hold);
     assert_eq!(party.retry(11), Phase::WalkOut([0., -80., 0.]));
     // End the second walk without moving the clock for the first one.
@@ -265,6 +275,7 @@ fn a_successful_handover_does_not_defer_the_patrol() {
     party.swing(1, 7, 9, 42);
     party.tick(7);
     assert_eq!(party.pull.stage(), "done");
+    assert_eq!(party.pull.tracks[0].withdrawals, [""; 0]);
     for slot in 0..3 {
         party.event(
             slot,
@@ -455,6 +466,10 @@ fn no_response_for_ten_seconds_ends_the_pull_even_if_already_home() {
     assert_eq!(party.pull.stage(), "home");
     party.tick(13);
     assert_eq!(party.pull.stage(), "done");
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=home reason=no response"]
+    );
     party.incoming(14, 42);
     party.tick(14);
     assert!(
@@ -506,6 +521,10 @@ fn another_players_first_swing_abandons_the_tag() {
     party.swing(0, 3, 46, 42);
     assert_eq!(party.tick(3), Phase::Return);
     assert_eq!(party.pull.stage(), "done");
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=tag reason=claimed"]
+    );
 }
 
 #[test]
@@ -546,13 +565,23 @@ fn stalled_walk_unanswered_tag_and_an_early_add_all_turn_back() {
     party.walk_to(1, 20., 40.);
     assert!(matches!(party.tick(1), Phase::WalkOut(_)));
     assert_eq!(party.tick(6), Phase::Return);
+    party.tick(7);
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=out reason=no progress"]
+    );
     let mut party = Party::near_patrol();
     assert_eq!(party.tick(12), Phase::Return);
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=tag reason=tag timeout"]
+    );
     let mut party = Party::outbound();
     party.walk_to(1, 20., 40.);
     party.incoming(1, 45);
     assert_eq!(party.tick(1), Phase::Return);
     assert_eq!(party.pull.stage(), "home");
+    assert_eq!(party.pull.tracks[0].withdrawals, [""; 0]);
 }
 
 #[test]
@@ -577,6 +606,10 @@ fn stun_time_does_not_spend_the_walk_home_allowance() {
     party.incoming(11, 45);
     assert_eq!(party.tick(11), Phase::Return);
     assert_eq!(party.tick(12), Phase::Hold);
+    assert_eq!(
+        party.pull.tracks[0].withdrawals,
+        ["slot 1 withdrew pull target=42 stage=home reason=no progress"]
+    );
 }
 
 #[test]

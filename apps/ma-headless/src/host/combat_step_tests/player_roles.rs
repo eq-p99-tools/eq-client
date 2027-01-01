@@ -58,6 +58,45 @@ fn say(p: &mut Party, t: u64) -> Vec<String> {
 }
 
 #[test]
+fn a_guest_away_after_bind_only_blocks_the_next_pull_on_request() {
+    for wait in [false, true] {
+        let mut p = group(false, false);
+        p.plan.healer_player = None;
+        p.plan.essential_players.clear();
+        put(&mut p, 0, 91, 80., 0.);
+        let puller = &mut p.slots[0].host;
+        puller.retreat.own_death(&puller.world);
+        if wait {
+            line_at(&mut p, 0, "Guest", "wait", 1);
+            assert_eq!(p.retry(1), Phase::Hold);
+            assert!(!p.slots[0].host.retreat.bound());
+            assert_eq!(p.retry(30), Phase::Hold);
+            line_at(&mut p, 0, "Guest", "go", 31);
+        }
+        // The guest has never moved back to camp.
+        assert!(matches!(p.retry(31), Phase::WalkOut(_)));
+        assert!(!p.slots[0].host.retreat.bound());
+    }
+}
+
+#[test]
+fn a_visible_agent_or_essential_guest_must_still_return_after_bind() {
+    for away in [90, 91] {
+        let mut p = group(false, false);
+        p.plan.healer_player = None;
+        p.plan.essential_players = vec!["gUeSt".into()];
+        put(&mut p, 0, away, 80., 0.);
+        let puller = &mut p.slots[0].host;
+        puller.retreat.own_death(&puller.world);
+        assert_eq!(p.retry(1), Phase::Hold);
+        assert!(p.slots[0].host.retreat.bound());
+        put(&mut p, 2, away, 2., 0.);
+        assert!(matches!(p.retry(2), Phase::WalkOut(_)));
+        assert!(!p.slots[0].host.retreat.bound());
+    }
+}
+
+#[test]
 fn optional_members_hold_until_departure_even_when_out_of_sight() {
     let mut p = group(false, false);
     p.plan.healer_player = None;

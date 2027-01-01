@@ -183,6 +183,25 @@ pub(super) struct Target {
 }
 
 impl Target {
+    fn approach_position(
+        self,
+        host: &Host,
+        world: &ClientWorld,
+        now: Instant,
+    ) -> Result<WorldPosition, &'static str> {
+        let position = self.position(world).ok_or("target lost")?;
+        if host.sight.claimed(self.key, now) {
+            return Err("claimed");
+        }
+        if host.approach_deferred(self.key, now) {
+            return Err("approach deferred");
+        }
+        if world.observed_player_health().ok_or("health unknown")? < 30 {
+            return Err("low health");
+        }
+        Ok(position)
+    }
+
     fn position(self, world: &ClientWorld) -> Option<WorldPosition> {
         if world.session_id()? != self.admission || local(world, self.key.0)? != self.key {
             return None;
@@ -276,6 +295,14 @@ impl Pull {
             let held = host.pulls_held(now, pulling);
             if host.retreat.called() || !pulling {
                 host.consider_split(false, false, now);
+                track.withdraw(
+                    host.slot,
+                    if host.retreat.called() {
+                        "retreat"
+                    } else {
+                        "puller changed"
+                    },
+                );
                 track.walk = Walk::Waiting;
                 track.active = None;
                 track.tag = None;
@@ -371,19 +398,33 @@ fn rescue(plan: &Plan, host: &Host, observer: &Observer, now: Instant) -> Option
 }
 
 impl Track {
-    fn cancel(&mut self, now: Instant) -> Option<Phase> {
-        self.walk = Walk::Done(now + RETRY);
-        None
+    // Report only the transition out of a live pull. No names, chat or observer copies.
+    fn withdraw(&mut self, slot: u32, reason: &str) {
+        let (stage, target) = match &self.walk {
+            Walk::Out { target, .. } => ("out", target),
+            Walk::Tag { target, .. } => ("tag", target),
+            Walk::Home { target, .. } => ("home", target),
+            Walk::Waiting | Walk::Handover | Walk::Done(_) => return,
+        };
+        let line = format!(
+            "slot {slot} withdrew pull target={} stage={stage} reason={reason}",
+            target.key.0
+        );
+        eprintln!("{line}");
+        #[cfg(test)]
+        self.withdrawals.push(line);
     }
 
-    // Leaving Aim would discard any proof that arrives on the next tick.
-    // Keep the original deadline and cancel as soon as the shot is refused.
-    fn stop_approach(&mut self, key: Key, shot: Option<Shot>, now: Instant) -> Option<Phase> {
-        if matches!(shot, Some(Shot::Waiting(_))) {
-            Some(Phase::Aim(key.0, key.1))
-        } else {
-            self.cancel(now)
+    pub(super) fn return_failed(&mut self, slot: u32, reason: &str) {
+        if matches!(self.walk, Walk::Home { .. }) {
+            self.withdraw(slot, reason);
         }
+    }
+
+    fn cancel(&mut self, slot: u32, now: Instant, reason: &str) -> Option<Phase> {
+        self.withdraw(slot, reason);
+        self.walk = Walk::Done(now + RETRY);
+        None
     }
 
     fn depart(&mut self, plan: &Plan, host: &mut Host, now: Instant) -> Option<Phase> {
@@ -425,6 +466,26 @@ impl Track {
         Some(outward(host, target, point, now, &mut Some(now)))
     }
 
+    fn stop_reason(
+        &self,
+        plan: &Plan,
+        host: &Host,
+        now: Instant,
+        held: bool,
+    ) -> Option<&'static str> {
+        if held {
+            Some("hold")
+        } else if !host.sees_tank(plan, now) {
+            Some("tank unavailable")
+        } else if plan.healer_player.is_some()
+            && (!host.sees_support(plan, now, true) || !self.watch.healer_available())
+        {
+            Some("healer unavailable")
+        } else {
+            None
+        }
+    }
+
     fn step(
         &mut self,
         plan: &Plan,
@@ -434,6 +495,7 @@ impl Track {
         held: bool,
     ) -> Option<Phase> {
         let Some(world) = host.pull_world(now) else {
+            self.withdraw(host.slot, "world unavailable");
             self.walk = Walk::Waiting;
             return None;
         };
@@ -451,12 +513,9 @@ impl Track {
             }
             Walk::Out { target, .. } | Walk::Tag { target, .. } => {
                 let target = *target;
-                let Some(p) = target.position(world).filter(|_| {
-                    !host.sight.claimed(target.key, now)
-                        && !host.approach_deferred(target.key, now)
-                        && world.observed_player_health().is_some_and(|hp| hp >= 30)
-                }) else {
-                    return self.cancel(now);
+                let p = match target.approach_position(host, world, now) {
+                    Ok(point) => point,
+                    Err(reason) => return self.cancel(host.slot, now, reason),
                 };
                 let incoming = &swings.incoming;
                 let contact = incoming.contains(&target.key);
@@ -464,14 +523,11 @@ impl Track {
                 let tagged = matches!(shot, Some(Shot::Confirmed))
                     || self.walk.tagging().is_some() && swings.outgoing.contains(&target.key);
                 let add = incoming.iter().copied().find(|&key| key != target.key);
-                let stop = held
-                    || !host.sees_tank(plan, now)
-                    || plan.healer_player.is_some()
-                        && (!host.sees_support(plan, now, true) || !self.watch.healer_available());
+                let stop = self.stop_reason(plan, host, now, held);
                 // A hold cancels an approach, never the return with a
                 // creature that struck on this beat or an earlier one.
                 let drawn = contact || self.active.is_some();
-                if tagged || add.is_some() || (stop && drawn) {
+                if tagged || add.is_some() || (stop.is_some() && drawn) {
                     // Even a miss ends the tag. The flight also collects all
                     // incoming swings from this snapshot before they clear.
                     let key = if tagged || drawn { target.key } else { add? };
@@ -486,17 +542,23 @@ impl Track {
                     };
                     return Some(Phase::Return);
                 }
-                if stop {
-                    return self.stop_approach(target.key, shot, now);
+                if let Some(reason) = stop {
+                    // Keep Aim until the existing deadline so a late confirmation still counts.
+                    if matches!(shot, Some(Shot::Waiting(_))) {
+                        return Some(Phase::Aim(target.key.0, target.key.1));
+                    }
+                    return self.cancel(host.slot, now, reason);
                 }
                 if contact && self.active.is_none() {
                     self.tag = Some(target.key);
                 }
-                let phase = self.approach(host, me, p, now, contact);
-                if phase.is_none() {
-                    self.failed.insert(target, now + FAILED_PULL);
+                match self.approach(host, me, p, now, contact) {
+                    Ok(phase) => Some(phase),
+                    Err(reason) => {
+                        self.failed.insert(target, now + FAILED_PULL);
+                        self.cancel(host.slot, now, reason)
+                    }
                 }
-                phase
             }
             Walk::Home {
                 target,
@@ -514,7 +576,7 @@ impl Track {
                     {
                         self.failed.insert(*target, now + FAILED_PULL);
                     }
-                    self.walk = Walk::Done(now + RETRY);
+                    return self.cancel(host.slot, now, "no response");
                 }
                 // The normal return handles inner arrival and blocked arrivals.
                 None
@@ -530,7 +592,7 @@ impl Track {
         mob: WorldPosition,
         now: Instant,
         contact: bool,
-    ) -> Option<Phase> {
+    ) -> Result<Phase, &'static str> {
         match &mut self.walk {
             Walk::Out {
                 target,
@@ -553,20 +615,27 @@ impl Track {
                         target,
                         until: now + RETRY,
                     };
-                    return Some(Phase::Tag(target.key.0, target.key.1));
+                    return Ok(Phase::Tag(target.key.0, target.key.1));
                 }
-                if !host.walk_failed() && !progress.stalled(now, remaining, host.route_left(*point))
-                {
-                    return Some(outward(host, *target, *point, now, aim));
+                if let Some(reason) = host.walk_failure() {
+                    return Err(reason);
                 }
+                if progress.stalled(now, remaining, host.route_left(*point)) {
+                    return Err("no progress");
+                }
+                Ok(outward(host, *target, *point, now, aim))
             }
-            Walk::Tag { target, until } if now < *until && !host.walk_failed() => {
-                return Some(Phase::Tag(target.key.0, target.key.1));
+            Walk::Tag { target, until } => {
+                if now >= *until {
+                    return Err("tag timeout");
+                }
+                if let Some(reason) = host.walk_failure() {
+                    return Err(reason);
+                }
+                Ok(Phase::Tag(target.key.0, target.key.1))
             }
-            _ => {}
+            _ => unreachable!("only an outbound walk or tag can approach"),
         }
-        self.walk = Walk::Done(now + RETRY);
-        None
     }
 }
 
