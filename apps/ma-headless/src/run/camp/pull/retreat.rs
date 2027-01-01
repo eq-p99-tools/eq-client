@@ -1,12 +1,13 @@
 //! Each member acts on its own roster, combat evidence and group chat.
 //! A stopped flight becomes a local defensive camp. Only a transfer ends the run.
+mod bind;
 use super::super::{Exit, Phase, point_arrived, point_height_allowance};
 use super::{Plan, Role, walk::Progress};
 use crate::host::Host;
 use eq_client_agent::{PullHold, observed_roster};
 use eq_client_core::{PostureState, WorldEvent, WorldUpdate, world::ClientWorld};
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     time::{Duration, Instant},
 };
 
@@ -41,7 +42,8 @@ pub(crate) struct Retreat {
     transfer: Transfer,
     returning: bool,
     arrived: Option<Instant>,
-    fallen: BTreeSet<String>,
+    fallen: BTreeMap<String, Option<Instant>>,
+    departure: bind::Departure,
     escape: Escape,
 }
 
@@ -80,14 +82,14 @@ impl Escape {
 
 impl Retreat {
     pub(super) fn fell(&self, name: &str) -> bool {
-        self.fallen.iter().any(|n| n.eq_ignore_ascii_case(name))
+        self.fallen.keys().any(|n| n.eq_ignore_ascii_case(name))
     }
 
     pub(crate) fn called(&self) -> bool {
         self.phase.is_some()
     }
     pub(crate) fn phase(&self) -> Option<Phase> {
-        self.phase
+        self.phase.or_else(|| self.departure.defense())
     }
     pub(crate) fn across(&self) -> bool {
         matches!(self.phase, Some(Phase::Gather(_)))
@@ -119,7 +121,12 @@ impl Retreat {
 
     // Bind the death to a roster name before applying the corpse replacement.
     // A missing spawn alone does not mean a member died.
-    pub(crate) fn death(&mut self, world: &ClientWorld, update: &WorldUpdate) -> Option<String> {
+    pub(crate) fn death(
+        &mut self,
+        world: &ClientWorld,
+        update: &WorldUpdate,
+        now: Instant,
+    ) -> Option<String> {
         let WorldUpdate::Game(WorldEvent::Death(death)) = update else {
             return None;
         };
@@ -127,7 +134,7 @@ impl Retreat {
         let row = observed_roster(world)
             .into_iter()
             .find(|m| m.spawn_id == Some(id))?;
-        self.fallen.insert(row.name.clone());
+        self.fallen.insert(row.name.clone(), Some(now));
         Some(row.name)
     }
 
@@ -135,7 +142,7 @@ impl Retreat {
     // bind transfer arrives first. A bind is never a successful crossing.
     pub(crate) fn own_death(&mut self, world: &ClientWorld) {
         if let Some(me) = world.player() {
-            self.fallen.insert(me.name.clone());
+            self.fallen.entry(me.name.clone()).or_default();
         }
         *self = Self {
             transfer: Transfer::Bound,
@@ -199,28 +206,38 @@ impl Host {
 
     // The same members must recover after a retreat and return after a death.
     // Anyone's explicit hold still gates departure separately in pulls_held.
-    fn waits_for_recovery(&self, plan: &Plan, name: &str) -> bool {
+    fn recovery_members<'a>(&'a self, plan: &'a Plan) -> impl Iterator<Item = (&'a str, bool)> {
         self.agents
             .iter()
-            .chain(&plan.essential_players)
-            .any(|member| member.eq_ignore_ascii_case(name))
+            .enumerate()
+            .filter(move |(i, _)| i + 1 != self.slot as usize)
+            .map(|(_, name)| (name.as_str(), true))
+            .chain(
+                plan.essential_players
+                    .iter()
+                    .map(|name| (name.as_str(), false)),
+            )
     }
 
-    fn regrouped(&self, plan: &Plan, now: Instant) -> bool {
+    fn waits_for_recovery(&self, plan: &Plan, name: &str) -> bool {
+        self.recovery_members(plan)
+            .any(|(member, _)| member.eq_ignore_ascii_case(name))
+    }
+
+    fn regrouped(&mut self, plan: &Plan, now: Instant) -> bool {
         let Some(world) = self.pull_world(now) else {
             return false;
         };
         let roster = observed_roster(world);
         // An empty view just after a bind is not a reunion.
-        if self.retreat.bound()
-            && !roster
+        let present = !self.retreat.bound()
+            || roster
                 .iter()
-                .any(|row| row.spawn_id.is_some() && row.hp_pct != Some(0))
-        {
-            return false;
-        }
-        self.camp_member(now)
-            .is_some_and(|me| !self.camp_fighting(&me, now) && plan.at_camp(me.position))
+                .any(|row| row.spawn_id.is_some() && row.hp_pct != Some(0));
+        let reunited = present
+            && self
+                .camp_member(now)
+                .is_some_and(|me| !self.camp_fighting(&me, now) && plan.at_camp(me.position))
             && world.group().is_some()
             && roster
                 .iter()
@@ -233,7 +250,13 @@ impl Host {
                         // Someone in another zone is only waited for after a death.
                         None => !self.retreat.fell(&row.name),
                     }
-                })
+                });
+        if self.retreat.bound() && !reunited {
+            let mut departure = std::mem::take(&mut self.retreat.departure);
+            departure.observe(self, plan, &roster, now);
+            self.retreat.departure = departure;
+        }
+        reunited
     }
 
     fn start_retreat(&mut self, plan: &Plan, now: Instant, here: [f32; 3]) {
@@ -299,6 +322,7 @@ impl Host {
             }
             if !self.retreat.fallen.is_empty() && self.regrouped(plan, now) {
                 self.retreat.fallen.clear();
+                self.retreat.departure = bind::Departure::default();
                 self.retreat.transfer = Transfer::None;
             }
             if !self.retreat.bound() {

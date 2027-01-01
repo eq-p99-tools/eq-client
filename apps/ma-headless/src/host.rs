@@ -442,9 +442,9 @@ impl Host {
         }
     }
 
-    fn note_death(&mut self, update: &WorldUpdate) {
+    fn note_death(&mut self, update: &WorldUpdate, now: Instant) {
         if self.queue.group_managed
-            && let Some(name) = self.retreat.death(&self.world, update)
+            && let Some(name) = self.retreat.death(&self.world, update, now)
         {
             self.signals.forget_sighting(&name);
             if self
@@ -463,7 +463,7 @@ impl Host {
         update: &WorldUpdate,
         now: Instant,
     ) -> eq_client_core::world::Changes {
-        self.note_death(update);
+        self.note_death(update, now);
         let gems = self.world.gems();
         let changes = self.world.apply(update, now, &self.motion.spells);
         if let WorldUpdate::Game(WorldEvent::BoundIn { zone_id }) = update {

@@ -1,0 +1,2 @@
+fixes:
+  - "After a death, managed groups wait at bind instead of walking back one by one into a fight that only one member is holding. They can still defend themselves while waiting."

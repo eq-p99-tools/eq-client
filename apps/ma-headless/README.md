@@ -250,6 +250,21 @@ death, agents wait for visible agents and essential players to return to
 camp. Other players can stay away and still say "wait" to hold the next
 pull.
 
+After a death, an agent that wakes away from camp
+defends itself at bind. It heads back once it sees two living members
+fighting at camp or five quiet seconds there. Each agent uses the swings
+it sees and falling health in its own group window. It counts each fighter
+once. Missing health or an empty camp cannot show that camp is quiet.
+
+If nobody is left at camp, the agents gather at bind. An agent says
+`ready at bind` in group chat when it can move and sees a companion there.
+The others wait for that line from each returning agent and for essential
+players to arrive. This line leaves mana and pull holds alone. The camp
+plan's `bind_wait_secs` sets how long to wait for each missing companion
+or reply. It defaults to 90 seconds from the observed death, or from the
+observer waking if it missed the death. The limit never overrides a
+fight at camp or the agent's own stun.
+
 Before walking out, the puller must see the tank and essential members
 inside the camp circle. It waits while any of them are visibly low on
 health, or while one of the agents sits. A person may sit through the

@@ -1,6 +1,9 @@
 use super::*;
 use handover::{decision, put};
 
+#[path = "bind.rs"]
+mod bind;
+
 const ESCAPE: Phase = Phase::Escape([8., -25., 4.]);
 
 fn losing_fight(party: &mut Party, slot: usize) {
@@ -275,7 +278,13 @@ fn respawn(party: &mut Party, slot: usize, second: u64, y: f32) {
     party.event(0, second, WorldEvent::Spawns(vec![member]));
     let earlier = party.slots[slot].host.world.session_id().unwrap();
     let mut event = entered(earlier + 1);
-    if let ClientEvent::World(WorldEvent::Entered { player, .. }) = &mut event {
+    if let ClientEvent::World(WorldEvent::Entered {
+        player,
+        capabilities,
+        ..
+    }) = &mut event
+    {
+        capabilities.push(Capability::Talking);
         player.name = name.into();
         player.position = WorldPosition {
             x: 1.,

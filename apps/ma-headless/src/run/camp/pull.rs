@@ -314,6 +314,14 @@ impl Pull {
                 track.assist = handover::observe(previous, plan, host, &view, now, &mut held);
             }
             let tank = view.member(plan, &Role::MainTank);
+            if host.retreat.waiting_at_bind() {
+                // A group attacker is normally authorized even outside
+                // HoldCamp. Keep personal defense through PullHold::veto.
+                held.extend(
+                    host.camp_threats(now)
+                        .filter_map(|(id, _)| local(world, id)),
+                );
+            }
             let follows = host.retreat.bound() || *role != Role::MainTank && tank.is_some();
             let roster = view.roster;
             host.observe_root_focus(tank, &roster, now);
