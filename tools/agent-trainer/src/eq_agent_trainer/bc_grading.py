@@ -59,6 +59,8 @@ class PrePlayQualityBars:
     # Strictly fewer than one extra taunt in five predictions (`FP / predicted < 0.20`).
     max_taunt_1s_extra_rate: float = 0.20
     min_auto_attack_recall: float = 0.98
+    # At most one extra hitting switch in five predicted switches (`FP / predicted <= 0.20`).
+    max_auto_attack_extra_rate: float = 0.20
     # A bar with fewer events than this is not measurable. One right out of one proves nothing.
     min_events: int = 10
 
@@ -117,6 +119,8 @@ class RoleActionGrade:
     auto_attack_extra: int = 0
     auto_attack_recall: float | None = None
     auto_attack_extra_rate: float | None = None
+    # Informational only (no bar): longest stretch of consecutive ticks alternating AttackOn/Off.
+    auto_attack_max_flip_streak: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -141,6 +145,7 @@ class RoleActionGrade:
             "auto_attack_extra": self.auto_attack_extra,
             "auto_attack_recall": self.auto_attack_recall,
             "auto_attack_extra_rate": self.auto_attack_extra_rate,
+            "auto_attack_max_flip_streak": self.auto_attack_max_flip_streak,
         }
 
 
@@ -154,6 +159,8 @@ class BCPrePlayReport:
     excluded_post_death_return_ticks: int
     bars: PrePlayQualityBars
     bars_passed: dict[str, bool | None]
+    # "Not measurable" does not stop the copy from playing; only a failed bar does.
+    may_play: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -163,7 +170,13 @@ class BCPrePlayReport:
             "excluded_post_death_return_ticks": self.excluded_post_death_return_ticks,
             "bars": self.bars.to_dict(),
             "bars_passed": dict(self.bars_passed),
+            "may_play": self.may_play,
         }
+
+
+def not_measurable_bars(report: BCPrePlayReport) -> tuple[str, ...]:
+    """Return individual bar names whose verdict is `None` (fewer than `min_events` events)."""
+    return tuple(k for k, v in report.bars_passed.items() if k != "passed_all" and v is None)
 
 
 def _camp_center(goal: Any) -> tuple[float, float, float] | None:
@@ -357,6 +370,43 @@ def compute_locomotion_change_metrics(
     return out
 
 
+def compute_auto_attack_max_flip_streak(
+    episodes: Sequence[PreparedEpisode],
+    ep_preds: Sequence[EpisodeActionPredictions],
+) -> int:
+    """Return the longest stretch of consecutive valid ticks alternating `AttackOn`/`AttackOff`.
+
+    An isolated single switch has length 1; switching `AttackOn -> AttackOff -> AttackOn` across
+    three consecutive ticks has length 3. Resets on `NoOp`, repeated same command,
+    `recurrent_reset`, masked/excluded ticks, or episode boundaries.
+    """
+    if len(episodes) != len(ep_preds):
+        raise ValueError("episodes and ep_preds must have identical lengths")
+
+    best = 0
+    for ep, pred in zip(episodes, ep_preds, strict=True):
+        streak = 0
+        prev_cmd = 0
+        for t in range(ep.length):
+            if bool(ep.recurrent_reset[t]):
+                streak = 0
+                prev_cmd = 0
+            if not bool(pred.atk_valid[t]):
+                streak = 0
+                prev_cmd = 0
+                continue
+            cmd = int(pred.atk_pred[t])
+            if cmd in (1, 2):
+                streak = streak + 1 if (prev_cmd in (1, 2) and cmd != prev_cmd) else 1
+                prev_cmd = cmd
+                if streak > best:
+                    best = streak
+            else:
+                streak = 0
+                prev_cmd = 0
+    return best
+
+
 def _event_window_summary(metric: ActionClassMetrics | None) -> EventWindowSummary:
     if metric is None:
         return EventWindowSummary()
@@ -406,6 +456,7 @@ def _build_role_grade(
     atk_fp = (atk_on.false_positives if atk_on else 0) + (atk_off.false_positives if atk_off else 0)
     atk_rec = (atk_tp / atk_sup) if atk_sup > 0 else None
     atk_extra_rate = (atk_fp / atk_prd) if atk_prd > 0 else None
+    atk_flip_streak = compute_auto_attack_max_flip_streak(episodes, role_preds)
 
     return RoleActionGrade(
         exact=exact,
@@ -429,6 +480,7 @@ def _build_role_grade(
         auto_attack_extra=atk_fp,
         auto_attack_recall=atk_rec,
         auto_attack_extra_rate=atk_extra_rate,
+        auto_attack_max_flip_streak=atk_flip_streak,
     )
 
 
@@ -465,6 +517,15 @@ def evaluate_preplay_quality_bars(
             grade.auto_attack_recall, grade.auto_attack_support, bars.min_auto_attack_recall, least
         )
 
+    def attack_extra_ok(grade: RoleActionGrade) -> bool | None:
+        if max(grade.auto_attack_support, grade.auto_attack_predicted) < least:
+            return None
+        # At most one extra switch in five predicted switches (`FP / predicted <= 0.20`).
+        return (
+            grade.auto_attack_extra_rate is None
+            or grade.auto_attack_extra_rate <= bars.max_auto_attack_extra_rate
+        )
+
     taunt = all_grade.taunt_1s
     extra_ok: bool | None = None
     if max(taunt.support, taunt.predicted) >= least:
@@ -482,6 +543,9 @@ def evaluate_preplay_quality_bars(
         "taunt_1s_recall": _share_ok(taunt.recall, taunt.support, bars.min_taunt_1s_recall, least),
         "taunt_1s_extra": extra_ok,
         "auto_attack": _all_roles_ok(attack_ok(all_grade), *map(attack_ok, roles)),
+        "auto_attack_extra": _all_roles_ok(
+            attack_extra_ok(all_grade), *map(attack_extra_ok, roles)
+        ),
     }
     vals = tuple(checks.values())
     checks["passed_all"] = False if False in vals else None if None in vals else True
@@ -516,6 +580,7 @@ def compute_preplay_grading_report(
         excluded_post_death_return_ticks=excluded_ticks,
         bars=bars,
         bars_passed=bars_passed,
+        may_play=bars_passed["passed_all"] is not False,
     )
 
 
@@ -539,8 +604,14 @@ def _fmt_ev(ev: EventWindowSummary) -> str:
 def format_preplay_grading_comparison(
     heldout: BCPrePlayReport,
     train: BCPrePlayReport | None = None,
+    *,
+    combined: BCPrePlayReport | None = None,
 ) -> str:
-    """Format a compact side-by-side table of held-out vs. training-set pre-play grading."""
+    """Format a compact side-by-side table of held-out vs. training-set pre-play grading.
+
+    When `combined` (verdict + epoch-picking run together) is provided and any bar on `heldout`
+    is not measurable, appends those combined shares marked "not a clean measure".
+    """
     lines: list[str] = []
     if train is not None:
         lines.append(
@@ -616,7 +687,12 @@ def format_preplay_grading_comparison(
                 extra=tg.auto_attack_extra,
                 pred=tg.auto_attack_predicted,
             ),
-            ">=98%" if name == "all" else "",
+            ">=98%, extra<=20%" if name == "all" else "",
+        )
+        _row(
+            f"{name}:auto_attack_flip_streak",
+            f"{hg.auto_attack_max_flip_streak} ticks",
+            None if tg is None else f"{tg.auto_attack_max_flip_streak} ticks",
         )
         for mode in LOCOMOTION_MODES:
             key = f"loco:{mode}"
@@ -649,4 +725,49 @@ def format_preplay_grading_comparison(
     words = {True: "passed", False: "FAILED", None: "not measurable"}
     lines.append(f"  Bars on the held-out runs (at least {heldout.bars.min_events} events each):")
     lines.extend(f"    {name:28s} {words[ok]}" for name, ok in heldout.bars_passed.items())
+    unmeasurable = not_measurable_bars(heldout)
+    if heldout.may_play:
+        play_note = "YES (some bars not measurable; does not stop play)" if unmeasurable else "YES"
+    else:
+        play_note = "NO (at least one measurable bar FAILED)"
+    lines.append(f"    {'may_play':28s} {play_note}")
+
+    if combined is not None and unmeasurable:
+        lines.append(
+            "  Combined verdict + epoch-pick runs for not-measurable bars (not a clean measure):"
+        )
+        for bar_name in unmeasurable:
+            if bar_name == "target_choice":
+                for role_lbl, g in (
+                    ("all", combined.all),
+                    ("main_tank", combined.main_tank),
+                    ("helpers", combined.helpers),
+                ):
+                    lines.append(
+                        f"    {role_lbl + ':target_choice':28s} "
+                        f"{_fmt_ratio(g.target_choice_tp, g.target_choice_support)}"
+                    )
+            elif bar_name == "tank_target_change":
+                g = combined.main_tank
+                lines.append(
+                    f"    {'main_tank:target_change':28s} "
+                    f"{_fmt_ratio(g.target_change_matched, g.target_change_support)}"
+                )
+            elif bar_name in ("taunt_1s_recall", "taunt_1s_extra"):
+                lbl = f"all:taunt_tol10 ({bar_name})"
+                lines.append(f"    {lbl:28s} {_fmt_ev(combined.all.taunt_1s)}")
+            elif bar_name in ("auto_attack", "auto_attack_extra"):
+                for role_lbl, g in (
+                    ("all", combined.all),
+                    ("main_tank", combined.main_tank),
+                    ("helpers", combined.helpers),
+                ):
+                    lbl = f"{role_lbl}:{bar_name}"
+                    val = _fmt_ratio(
+                        g.auto_attack_tp,
+                        g.auto_attack_support,
+                        extra=g.auto_attack_extra,
+                        pred=g.auto_attack_predicted,
+                    )
+                    lines.append(f"    {lbl:28s} {val}")
     return "\n".join(lines)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ import torch
 from eq_agent_trainer.bc_grading import (
     BCPrePlayReport,
     format_preplay_grading_comparison,
+    not_measurable_bars,
 )
 from eq_agent_trainer.dataset import file_sha256
 from eq_agent_trainer.ipc_server import checkpoint_featurizer
@@ -37,43 +39,80 @@ from eq_agent_trainer.train_bc import (
 LOGGER = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True, slots=True)
+class BCGradeRun:
+    """Result of grading a checkpoint on the verdict run, optional train runs, and epoch-pick."""
+
+    heldout: BCEvalMetrics
+    train: BCEvalMetrics | None = None
+    # Populated only when `--select` is passed AND at least one verdict bar is not measurable.
+    verdict_plus_select_not_a_clean_measure: BCEvalMetrics | None = None
+
+
 def _refuse_trained_recordings(
     checkpoint: Path,
     heldout_paths: list[str | Path],
     train_paths: list[str | Path],
+    select_paths: list[str | Path] | None = None,
 ) -> None:
-    """Refuse a held-out recording that the checkpoint was trained on, whatever its name.
+    """Refuse a verdict recording that was used in training or epoch picking, whatever its name.
 
-    Compares file contents with `train_paths` and with the `config.json` that `train_bc` writes
-    beside its checkpoints. Recordings carry no seed, so two runs with one seed aren't noticed.
+    Compares file contents with `train_paths`, `select_paths`, and the `config.json` that
+    `train_bc` writes beside its checkpoints. Also refuses a `--select` run that matches any
+    explicit `--train` recording (the epoch-picking run itself is allowed to appear in
+    `config.json`'s `dataset_files` because `train_bc` evaluates it when selecting the epoch).
+    Recordings carry no seed, so two runs with one seed aren't noticed.
     """
-    trained = {file_sha256(path): path.name for path in resolve_dataset_paths(train_paths)}
+    explicit_train = {file_sha256(path): path.name for path in resolve_dataset_paths(train_paths)}
+    trained = dict(explicit_train)
     config = checkpoint.parent / "config.json"
     if config.is_file():
         files = json.loads(config.read_text(encoding="utf-8")).get("dataset_files", [])
         trained.update({entry["sha256"]: entry["file"] for entry in files})
     else:
         LOGGER.warning("No config.json beside %s: its training runs are unknown", checkpoint.name)
+
+    select_hashes: dict[str, str] = {}
+    for path in resolve_dataset_paths(select_paths or []):
+        digest = file_sha256(path)
+        if digest in explicit_train:
+            raise ValueError(
+                f"Epoch-pick recording {path.name} was part of --train ({explicit_train[digest]})"
+            )
+        select_hashes[digest] = path.name
+
     for path in resolve_dataset_paths(heldout_paths):
-        name = trained.get(file_sha256(path))
+        digest = file_sha256(path)
+        name = trained.get(digest)
         if name is not None:
             raise ValueError(f"Held-out recording {path.name} was part of the training ({name})")
+        sel_name = select_hashes.get(digest)
+        if sel_name is not None:
+            raise ValueError(
+                f"Held-out verdict recording {path.name} matches --select ({sel_name})"
+            )
 
 
-def grade_checkpoint_on_recordings(
+def grade_checkpoint_verdict(
     checkpoint_path: str | Path,
     heldout_paths: list[str | Path],
     *,
     train_paths: list[str | Path] | None = None,
+    select_paths: list[str | Path] | None = None,
     device: str = "cpu",
     batch_size: int = 32,
     burn_in: int = 32,
     train_len: int = 64,
     allow_legacy_recordings: bool = False,
-) -> tuple[BCEvalMetrics, BCEvalMetrics | None]:
-    """Evaluate a saved checkpoint on held-out and optional training `.eqtraj` recordings."""
+) -> BCGradeRun:
+    """Evaluate a checkpoint on the verdict run, optional train runs, and optional epoch-pick run.
+
+    When `select_paths` is supplied and any bar on the verdict run is not measurable, also evaluates
+    verdict + epoch-pick together so the caller can inspect the combined share marked
+    `"not a clean measure"`.
+    """
     ckpt = Path(checkpoint_path)
-    _refuse_trained_recordings(ckpt, heldout_paths, train_paths or [])
+    _refuse_trained_recordings(ckpt, heldout_paths, train_paths or [], select_paths or [])
     raw = torch.load(ckpt, map_location="cpu", weights_only=True)
     _, _, embedded_fcfg = unpack_policy_checkpoint_metadata(raw)
     fcfg = checkpoint_featurizer(ckpt, embedded_fcfg)
@@ -109,7 +148,49 @@ def grade_checkpoint_on_recordings(
         )
         train_metrics = evaluate_bc(model, train_eps, train_windows, cfg, torch_device)
 
-    return heldout_metrics, train_metrics
+    combined_metrics: BCEvalMetrics | None = None
+    if (
+        select_paths
+        and heldout_metrics.preplay_grading is not None
+        and not_measurable_bars(heldout_metrics.preplay_grading)
+    ):
+        select_eps = load_episodes_from_paths(select_paths, cfg, featurizer_config=fcfg)
+        combined_eps = [*heldout_eps, *select_eps]
+        combined_windows = build_window_index(
+            combined_eps, burn_in=cfg.burn_in, train_len=cfg.train_len, stride=cfg.train_len
+        )
+        combined_metrics = evaluate_bc(model, combined_eps, combined_windows, cfg, torch_device)
+
+    return BCGradeRun(
+        heldout=heldout_metrics,
+        train=train_metrics,
+        verdict_plus_select_not_a_clean_measure=combined_metrics,
+    )
+
+
+def grade_checkpoint_on_recordings(
+    checkpoint_path: str | Path,
+    heldout_paths: list[str | Path],
+    *,
+    train_paths: list[str | Path] | None = None,
+    device: str = "cpu",
+    batch_size: int = 32,
+    burn_in: int = 32,
+    train_len: int = 64,
+    allow_legacy_recordings: bool = False,
+) -> tuple[BCEvalMetrics, BCEvalMetrics | None]:
+    """Evaluate a saved checkpoint on held-out and optional training `.eqtraj` recordings."""
+    run = grade_checkpoint_verdict(
+        checkpoint_path,
+        heldout_paths,
+        train_paths=train_paths,
+        device=device,
+        batch_size=batch_size,
+        burn_in=burn_in,
+        train_len=train_len,
+        allow_legacy_recordings=allow_legacy_recordings,
+    )
+    return run.heldout, run.train
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -121,13 +202,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--heldout",
         nargs="+",
         required=True,
-        help="One or more held-out .eqtraj files or directories.",
+        help="One or more held-out verdict .eqtraj files or directories (never seen in training).",
+    )
+    parser.add_argument(
+        "--select",
+        nargs="+",
+        default=None,
+        help=(
+            "Optional epoch-picking .eqtraj files or directories. When any verdict bar is not "
+            "measurable, also reports verdict + select together marked 'not a clean measure'."
+        ),
     )
     parser.add_argument(
         "--train",
         nargs="+",
         default=None,
-        help="Optional training .eqtraj files or directories to grade beside the held-out set.",
+        help="Optional training .eqtraj files or directories to grade beside the verdict set.",
     )
     parser.add_argument("--output", type=Path, default=None, help="Optional JSON report path.")
     parser.add_argument("--device", choices=["cuda", "cpu"], default="cpu")
@@ -147,28 +237,39 @@ def main(argv: list[str] | None = None) -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     args = build_arg_parser().parse_args(argv)
-    heldout_metrics, train_metrics = grade_checkpoint_on_recordings(
+    run = grade_checkpoint_verdict(
         args.checkpoint,
         args.heldout,
         train_paths=args.train,
+        select_paths=args.select,
         device=args.device,
         batch_size=args.batch_size,
         burn_in=args.burn_in,
         train_len=args.train_len,
         allow_legacy_recordings=args.allow_legacy_recordings,
     )
-    heldout_grade: BCPrePlayReport | None = heldout_metrics.preplay_grading
-    train_grade: BCPrePlayReport | None = (
-        None if train_metrics is None else train_metrics.preplay_grading
+    heldout_grade: BCPrePlayReport | None = run.heldout.preplay_grading
+    train_grade: BCPrePlayReport | None = None if run.train is None else run.train.preplay_grading
+    combined_grade: BCPrePlayReport | None = (
+        None
+        if run.verdict_plus_select_not_a_clean_measure is None
+        else run.verdict_plus_select_not_a_clean_measure.preplay_grading
     )
     if heldout_grade is not None:
-        print(format_preplay_grading_comparison(heldout_grade, train_grade))
+        print(
+            format_preplay_grading_comparison(heldout_grade, train_grade, combined=combined_grade)
+        )
 
     if args.output is not None:
         payload: dict[str, Any] = {
             "checkpoint": str(Path(args.checkpoint).name),
-            "heldout": heldout_metrics.to_dict(),
-            "train": None if train_metrics is None else train_metrics.to_dict(),
+            "heldout": run.heldout.to_dict(),
+            "train": None if run.train is None else run.train.to_dict(),
+            "verdict_plus_select_not_a_clean_measure": (
+                None
+                if run.verdict_plus_select_not_a_clean_measure is None
+                else run.verdict_plus_select_not_a_clean_measure.to_dict()
+            ),
         }
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")

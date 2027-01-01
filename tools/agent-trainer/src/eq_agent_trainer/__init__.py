@@ -9,6 +9,7 @@ from eq_agent_trainer.bc_grading import (
     EventWindowSummary,
     PrePlayQualityBars,
     RoleActionGrade,
+    compute_auto_attack_max_flip_streak,
     compute_locomotion_change_metrics,
     compute_post_death_return_flags,
     compute_preplay_grading_report,
@@ -16,6 +17,7 @@ from eq_agent_trainer.bc_grading import (
     filter_preds_by_role,
     format_preplay_grading_comparison,
     mask_post_death_return,
+    not_measurable_bars,
 )
 from eq_agent_trainer.constants import (
     ABILITY_SLOTS,
@@ -157,7 +159,11 @@ from eq_agent_trainer.featurizer import (
     featurize_observation,
     target_ptr_changes_target,
 )
-from eq_agent_trainer.grade_bc import grade_checkpoint_on_recordings
+from eq_agent_trainer.grade_bc import (
+    BCGradeRun,
+    grade_checkpoint_on_recordings,
+    grade_checkpoint_verdict,
+)
 from eq_agent_trainer.ipc_server import (
     AsyncIpcClient,
     AsyncIpcServer,
@@ -467,6 +473,7 @@ __all__ = [
     "validate_training_header",
     "write_eqtraj",
     "write_recording_exclusions",
+    "BCGradeRun",
     "BCPrePlayReport",
     "POLICY_GOALS",
     "DEFAULT_PREPLAY_QUALITY_BARS",
@@ -475,6 +482,7 @@ __all__ = [
     "EventWindowSummary",
     "PrePlayQualityBars",
     "RoleActionGrade",
+    "compute_auto_attack_max_flip_streak",
     "compute_locomotion_change_metrics",
     "compute_post_death_return_flags",
     "compute_preplay_grading_report",
@@ -482,6 +490,8 @@ __all__ = [
     "filter_preds_by_role",
     "format_preplay_grading_comparison",
     "grade_checkpoint_on_recordings",
+    "grade_checkpoint_verdict",
     "mask_post_death_return",
+    "not_measurable_bars",
     "write_recording_report",
 ]

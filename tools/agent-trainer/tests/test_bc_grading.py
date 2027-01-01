@@ -11,11 +11,13 @@ import pytest
 
 from eq_agent_trainer.bc_grading import (
     PrePlayQualityBars,
+    compute_auto_attack_max_flip_streak,
     compute_locomotion_change_metrics,
     compute_post_death_return_flags,
     compute_preplay_grading_report,
     evaluate_preplay_quality_bars,
     format_preplay_grading_comparison,
+    not_measurable_bars,
 )
 from eq_agent_trainer.constants import ABILITY_SLOTS, OBS_SCHEMA_VERSION, OBSERVATION_REVISION
 from eq_agent_trainer.contract import (
@@ -37,7 +39,10 @@ from eq_agent_trainer.dataset import (
     write_recording_report,
 )
 from eq_agent_trainer.featurizer import FeaturizerConfig
-from eq_agent_trainer.grade_bc import grade_checkpoint_on_recordings
+from eq_agent_trainer.grade_bc import (
+    grade_checkpoint_on_recordings,
+    grade_checkpoint_verdict,
+)
 from eq_agent_trainer.grade_bc import main as grade_bc_main
 from eq_agent_trainer.model import TacticalPolicyNet, save_policy_weights
 from eq_agent_trainer.train_bc import (
@@ -474,6 +479,234 @@ def test_locomotion_change_metrics_ignore_steady_holds_and_post_death() -> None:
 
     rep = compute_preplay_grading_report([ep], [pred])
     assert rep.excluded_post_death_return_ticks == 2
+
+
+def test_auto_attack_extra_bar_at_most_one_in_five_and_per_role() -> None:
+    """Hitting extra bar allows at most 1/5 (`<= 20%`), fails above 20%, and holds per role."""
+    from eq_agent_trainer.bc_grading import EventWindowSummary, RoleActionGrade
+    from eq_agent_trainer.targeting import TargetGameplaySliceMetrics
+
+    def _grade(atk_tp: int, atk_sup: int, atk_pred: int) -> RoleActionGrade:
+        atk_extra = atk_pred - atk_tp
+        return RoleActionGrade(
+            exact={},
+            tol5={},
+            tol10={},
+            loco_changes={},
+            target_gameplay=TargetGameplaySliceMetrics(),
+            target_choice_tp=10,
+            target_choice_support=10,
+            target_choice_recall=1.0,
+            target_change_matched=10,
+            target_change_support=10,
+            target_change_recall=1.0,
+            taunt_1s=EventWindowSummary(10, 10, 10, 0, 1.0, 0.0),
+            auto_attack_tp=atk_tp,
+            auto_attack_support=atk_sup,
+            auto_attack_predicted=atk_pred,
+            auto_attack_extra=atk_extra,
+            auto_attack_recall=atk_tp / atk_sup,
+            auto_attack_extra_rate=atk_extra / atk_pred if atk_pred else None,
+        )
+
+    # Exactly 1 extra in 5 switches (2/10 = 20.0%) passes (`<= 0.20`).
+    at_fifth = _grade(atk_tp=8, atk_sup=8, atk_pred=10)
+    res_pass = evaluate_preplay_quality_bars(at_fifth, at_fifth, PrePlayQualityBars(min_events=10))
+    assert res_pass["auto_attack_extra"] is True
+
+    # Above 1 in 5 switches (3/14 = 21.4%) fails (`> 0.20`).
+    above_fifth = _grade(atk_tp=11, atk_sup=11, atk_pred=14)
+    res_fail = evaluate_preplay_quality_bars(
+        above_fifth, above_fifth, PrePlayQualityBars(min_events=10)
+    )
+    assert res_fail["auto_attack_extra"] is False
+    assert res_fail["passed_all"] is False
+
+    # Helpers passing cannot hide a tank failing `auto_attack_extra`.
+    clean = _grade(atk_tp=50, atk_sup=50, atk_pred=50)
+    whole = _grade(atk_tp=61, atk_sup=61, atk_pred=64)  # 3/64 = 4.7% overall
+    res_role = evaluate_preplay_quality_bars(
+        whole, above_fifth, PrePlayQualityBars(min_events=10), helpers_grade=clean
+    )
+    assert res_role["auto_attack_extra"] is False
+
+
+def test_auto_attack_max_flip_streak_counts_alternating_chatter_and_resets() -> None:
+    """Longest flip streak counts consecutive alternating AttackOn/Off ticks and respects resets."""
+    cfg = BCTrainConfig(burn_in=0, train_len=16, device="cpu", use_bf16=False)
+    frames = [
+        _make_frame(
+            _make_obs(tick_ms=1000 + t * 100, goal_kind="HoldCamp"),
+            tick_id=t + 1,
+            recurrent_reset=(t == 8),
+        )
+        for t in range(14)
+    ]
+    ep = prepare_episode((1, 1, 1), frames, cfg)
+    pred = EpisodeActionPredictions.empty(len(frames))
+    pred.atk_valid[:] = True
+
+    # No switches -> 0.
+    assert compute_auto_attack_max_flip_streak([ep], [pred]) == 0
+
+    # Isolated switches -> 1.
+    pred.atk_pred[1] = 1
+    pred.atk_pred[4] = 2
+    assert compute_auto_attack_max_flip_streak([ep], [pred]) == 1
+
+    # Repeated same command (1, 1, 1) is NOT changing its mind -> still 1.
+    pred.atk_pred[:] = 0
+    pred.atk_pred[1:4] = [1, 1, 1]
+    assert compute_auto_attack_max_flip_streak([ep], [pred]) == 1
+
+    # Alternating chatter across t=1..4 (1, 2, 1, 2) -> streak 4; a 5-tick chatter t=6..10 is
+    # broken by `recurrent_reset` at t=8 into [6, 7] (len 2) and [8, 9, 10] (len 3), so max is 4!
+    pred.atk_pred[:] = 0
+    pred.atk_pred[1:5] = [1, 2, 1, 2]
+    pred.atk_pred[6:11] = [1, 2, 1, 2, 1]
+    assert compute_auto_attack_max_flip_streak([ep], [pred]) == 4
+
+    # Masking t=3 splits t=1..4 into [1, 2] (len 2) and [4] (len 1) -> [8, 9, 10] (len 3) wins!
+    pred.atk_valid[3] = False
+    assert compute_auto_attack_max_flip_streak([ep], [pred]) == 3
+
+
+def test_not_measurable_does_not_stop_play_and_shows_combined_not_a_clean_measure(
+    tmp_path: Path,
+) -> None:
+    """Not-measurable verdict bars keep `may_play=True` and show verdict+select as not clean."""
+    mob_a = make_actor(spawn_id=601, revision=1, distance=8.0, hp_pct=80)
+    mob_b = make_actor(spawn_id=602, revision=1, distance=8.0, hp_pct=80)
+
+    def _write_run(path: Path, session_id: int) -> None:
+        frames = []
+        for t in range(8):
+            obs = _make_obs(
+                tick_ms=1000 + t * 100,
+                role="MainTank",
+                goal_kind="HoldCamp",
+                nearby=(mob_a, mob_b),
+                target=None if t == 0 else mob_a,
+                auto_attack_on=(t >= 2),
+            )
+            frames.append(
+                _make_frame(
+                    obs,
+                    agent_id=1,
+                    session_id=session_id,
+                    tick_id=t + 1,
+                    loco_kind="StickTarget" if t >= 1 else "Idle",
+                    target_action=(
+                        TargetAction(kind="Select", spawn_id=601, revision=1) if t == 0 else None
+                    ),
+                    auto_attack=True if t == 1 else None,
+                    ability="Taunt" if t == 2 else None,
+                )
+            )
+        hdr = TrajectoryFileHeader(
+            schema_version=OBS_SCHEMA_VERSION,
+            created_unix_ms=1_766_800_000_000,
+            zstd_compressed=False,
+            debug_text_included=False,
+            host_kind="Headless",
+        )
+        write_eqtraj(path, hdr, frames)
+        write_recording_report(
+            path,
+            RecordingReport(
+                frames=len(frames),
+                bytes=path.stat().st_size,
+                lost=0,
+                error=None,
+                observation_revision=OBSERVATION_REVISION,
+                group_lines_spoken=False,
+                target_tie_rule_version=3,
+                assists_requested=0,
+            ),
+        )
+
+    train_path = tmp_path / "train.eqtraj"
+    select_path = tmp_path / "select.eqtraj"
+    verdict_path = tmp_path / "verdict.eqtraj"
+    _write_run(train_path, session_id=1)
+    _write_run(select_path, session_id=2)
+    _write_run(verdict_path, session_id=3)
+
+    ckpt_path = tmp_path / "model_best.pt"
+    fcfg = FeaturizerConfig(allow_steer=False)
+    save_policy_weights(TacticalPolicyNet(), ckpt_path, policy_version=1, featurizer_config=fcfg)
+    # `train_bc` lists both train and select in config.json's dataset_files; verdict must still be
+    # refused if it matches either, while `--select` is allowed when listed in config.json!
+    (tmp_path / "config.json").write_text(
+        json.dumps(
+            {
+                "dataset_files": [
+                    {"file": train_path.name, "sha256": file_sha256(train_path)},
+                    {"file": select_path.name, "sha256": file_sha256(select_path)},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Verdict matching select is refused.
+    with pytest.raises(ValueError, match="part of the training"):
+        grade_checkpoint_verdict(
+            ckpt_path, [select_path], train_paths=[train_path], select_paths=[select_path]
+        )
+
+    run = grade_checkpoint_verdict(
+        ckpt_path,
+        [verdict_path],
+        train_paths=[train_path],
+        select_paths=[select_path],
+        device="cpu",
+        burn_in=0,
+        train_len=8,
+    )
+    assert run.heldout.preplay_grading is not None
+    assert run.train is not None and run.train.preplay_grading is not None
+    assert not_measurable_bars(run.heldout.preplay_grading)
+    assert run.heldout.preplay_grading.bars_passed["passed_all"] is None
+    assert run.heldout.preplay_grading.may_play is True
+    assert run.verdict_plus_select_not_a_clean_measure is not None
+    combined_grade = run.verdict_plus_select_not_a_clean_measure.preplay_grading
+    assert combined_grade is not None
+    # Combined verdict + select doubles the event support (2 vs 1).
+    assert combined_grade.all.taunt_1s.support == 2
+    assert combined_grade.all.auto_attack_support == 2
+
+    table = format_preplay_grading_comparison(
+        run.heldout.preplay_grading, run.train.preplay_grading, combined=combined_grade
+    )
+    assert "not a clean measure" in table
+    assert "does not stop play" in table
+    assert "auto_attack_flip_streak" in table
+
+    out_json = tmp_path / "grade_with_select.json"
+    grade_bc_main(
+        [
+            "--checkpoint",
+            str(ckpt_path),
+            "--heldout",
+            str(verdict_path),
+            "--select",
+            str(select_path),
+            "--train",
+            str(train_path),
+            "--output",
+            str(out_json),
+            "--device",
+            "cpu",
+            "--burn-in",
+            "0",
+            "--train-len",
+            "8",
+        ]
+    )
+    loaded = json.loads(out_json.read_text(encoding="utf-8"))
+    assert loaded["heldout"]["preplay_grading"]["may_play"] is True
+    assert loaded["verdict_plus_select_not_a_clean_measure"] is not None
 
 
 def test_grade_bc_cli_and_side_by_side_formatter(tmp_path: Path) -> None:
