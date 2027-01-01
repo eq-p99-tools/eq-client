@@ -728,6 +728,15 @@ the wait ends. `spawn` is a local spawn number and `roster` is a
 one-based group position. Zero means the field does not apply or the
 identity is unavailable. These lines continue after recording stops.
 
+When the puller is ready to look, `looking_stale` means there was no
+observation in the last 250 ms. A fresh look reports `not_holding` for
+a different goal or `live_target` if the camp goal still has a living
+opponent. `none_seen` means no candidate from that look is still visible.
+If none qualify, the nearest rejected candidate supplies the spawn and
+reason. `all_skipped` means a previous failure, a deferred approach or
+another fight. `outside_plan` means inside camp or outside the planned
+areas or names. A valid candidate always takes priority.
+
 At a quiet camp, a cleric with a memorized direct heal uses the first
 single-target maximum-health buff it can cast. It checks itself and then
 nearby group members. Heals and cures come first. Each buff must leave

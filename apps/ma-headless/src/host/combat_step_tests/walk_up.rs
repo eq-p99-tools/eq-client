@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::Wait;
 
 impl Party {
     // Replay the unchanged view from the anchor at a new decision time.
@@ -75,6 +76,108 @@ impl Party {
         ));
         party
     }
+}
+
+#[test]
+fn a_fresh_empty_look_is_distinct_from_a_stale_look() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let obs = party.sighting.as_mut().unwrap();
+    obs.nearby.clear();
+    obs.target = None;
+    party.slots[0].host.sight.sample(obs, &[], party.start);
+    party.start += Duration::from_millis(250);
+    assert_eq!(party.tick(0), Phase::Hold);
+    assert_eq!(party.pull.wait_reason(), Some(Wait::new("none_seen")));
+    party.start += Duration::from_millis(1);
+    assert_eq!(party.tick(0), Phase::Hold);
+    assert_eq!(party.pull.wait_reason(), Some(Wait::new("looking_stale")));
+}
+
+#[test]
+fn a_live_goal_reports_the_authorized_spawn_and_a_new_look_clears_it() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let original = party.sighting.clone();
+    let obs = party.sighting.as_mut().unwrap();
+    obs.goal_has_live_target = true;
+    // The bandit keeps the goal busy while the patrol is selected.
+    obs.nearby
+        .iter_mut()
+        .find(|a| a.spawn_id == 45)
+        .unwrap()
+        .combat
+        .goal_authorized = true;
+    assert_eq!(party.retry(1), Phase::Hold);
+    assert_eq!(
+        party.pull.wait_reason(),
+        Some(Wait::actor("live_target", 45))
+    );
+    party.sighting = original;
+    assert!(matches!(party.retry(2), Phase::WalkOut(_)));
+    assert_eq!(party.pull.wait_reason(), None);
+}
+
+#[test]
+fn a_new_goal_replaces_the_previous_look_even_when_it_cannot_pull() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let obs = party.sighting.as_mut().unwrap();
+    let target = obs.target.as_ref().unwrap();
+    obs.goal = GoalDirective::EngageTarget {
+        spawn_id: target.spawn_id,
+        revision: target.revision,
+        role: CombatRole::MeleeDps,
+    };
+    assert_eq!(party.retry(0), Phase::Hold);
+    assert_eq!(
+        party.pull.wait_reason(),
+        Some(Wait::actor("not_holding", 42))
+    );
+    party.sighting.as_mut().unwrap().goal = GoalDirective::Idle;
+    assert_eq!(party.retry(1), Phase::Hold);
+    assert_eq!(party.pull.wait_reason(), Some(Wait::new("not_holding")));
+    assert_eq!(party.tick(2), Phase::Hold);
+    assert_eq!(party.pull.wait_reason(), Some(Wait::new("looking_stale")));
+}
+
+#[test]
+fn the_nearer_rejection_explains_the_wait_but_never_hides_a_valid_pull() {
+    let mut party = Party::setup(Some(&mut camp_floor()));
+    let mut stranger = attacker();
+    stranger.spawn_id = 46;
+    stranger.name = "Stranger".into();
+    stranger.kind = SpawnKind::Player;
+    party.event(0, 0, WorldEvent::Spawns(vec![stranger]));
+    party.swing(0, 0, 46, 42);
+    // The claimed patrol is nearer than the bandit outside the plan.
+    assert_eq!(party.retry(0), Phase::Hold);
+    assert_eq!(
+        party.pull.wait_reason(),
+        Some(Wait::actor("all_skipped", 42))
+    );
+    // Bring the bandit closer, still outside the planned area.
+    party.event(
+        0,
+        1,
+        WorldEvent::Position {
+            spawn_id: 45,
+            position: WorldPosition {
+                x: 1.,
+                y: -40.,
+                z: 4.,
+                heading: 0.,
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+            turn: 0.,
+        },
+    );
+    assert_eq!(party.retry(1), Phase::Hold);
+    assert_eq!(
+        party.pull.wait_reason(),
+        Some(Wait::actor("outside_plan", 45))
+    );
+    // The nearer bandit is still outside the plan when the claim expires.
+    assert!(matches!(party.retry(10), Phase::WalkOut(_)));
+    assert_eq!(party.pull.wait_reason(), None);
 }
 
 #[test]
@@ -306,6 +409,10 @@ fn failed_tags_and_silent_pulls_skip_the_spawn_but_low_health_does_not() {
     party.walk_to(13, 1., 2.);
     assert_eq!(party.tick(13), Phase::Hold);
     assert_eq!(party.retry(71), Phase::Hold);
+    assert_eq!(
+        party.pull.wait_reason(),
+        Some(Wait::actor("all_skipped", 42))
+    );
     assert!(matches!(party.retry(72), Phase::WalkOut(_)));
 
     for low in [false, true] {
@@ -421,6 +528,7 @@ fn the_puller_waits_for_the_group_and_a_fresh_sighting() {
     );
     assert_eq!(party.tick(1), Phase::Hold);
     assert_eq!(party.pull.stage(), "waiting");
+    assert_eq!(party.pull.wait_reason(), Some(Wait::new("looking_stale")));
 }
 
 #[test]

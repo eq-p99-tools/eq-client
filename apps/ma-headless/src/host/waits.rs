@@ -203,7 +203,7 @@ mod tests {
         assert!(log.report(1, "pull_wait", threat));
         assert!(!log.report(1, "pull_wait", threat));
         assert!(log.report(1, "pull_wait", Some(Wait::actor("threat", 18))));
-        assert!(log.report(1, "pull_wait", Some(Wait::new("no_target"))));
+        assert!(log.report(1, "pull_wait", Some(Wait::new("none_seen"))));
         assert!(log.report(1, "pull_wait", None));
         assert!(log.report(1, "pull_wait", threat));
     }

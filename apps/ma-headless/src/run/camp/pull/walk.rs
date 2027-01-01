@@ -23,6 +23,7 @@ const AIM_AGAIN: Duration = Duration::from_secs(3);
 pub(crate) struct Sight {
     watching: bool,
     sampled: Option<Instant>,
+    blocked: Option<Wait>,
     candidates: Vec<Target>,
     claimed: BTreeMap<Key, Instant>,
 }
@@ -40,15 +41,36 @@ impl Sight {
         if !self.watching {
             return;
         }
+        // A look that rules out pulling is still a fresh observation.
+        self.sampled = Some(now);
         self.candidates.clear();
-        let GoalDirective::HoldCamp { .. } = &obs.goal else {
-            return;
+        self.blocked = match &obs.goal {
+            GoalDirective::HoldCamp { .. } if obs.goal_has_live_target => {
+                // The selected actor need not be the one keeping this goal busy.
+                let live = obs
+                    .nearby
+                    .iter()
+                    .chain(&obs.target)
+                    .filter(|a| a.combat.goal_authorized)
+                    .min_by(|a, b| {
+                        a.distance
+                            .total_cmp(&b.distance)
+                            .then(a.spawn_id.cmp(&b.spawn_id))
+                    });
+                Some(live.map_or_else(
+                    || Wait::new("live_target"),
+                    |a| Wait::actor("live_target", a.spawn_id),
+                ))
+            }
+            GoalDirective::HoldCamp { .. } => None,
+            GoalDirective::EngageTarget { spawn_id, .. } => {
+                Some(Wait::actor("not_holding", *spawn_id))
+            }
+            _ => Some(Wait::new("not_holding")),
         };
-        // Only current sightings on a quiet decision can start a pull.
-        if obs.goal_has_live_target {
+        if self.blocked.is_some() {
             return;
         }
-        self.sampled = Some(now);
         self.candidates.extend(keys.iter().map(|&key| Target {
             key,
             admission: obs.admission_id,
@@ -72,29 +94,47 @@ impl Sight {
         &self,
         plan: &Plan,
         world: &ClientWorld,
+        me: WorldPosition,
         now: Instant,
         skip: impl Fn(Target) -> bool,
-    ) -> Option<Target> {
-        if now.saturating_duration_since(self.sampled?) > Duration::from_millis(250) {
-            return None;
+    ) -> Result<(Target, WorldPosition, usize), Wait> {
+        if self
+            .sampled
+            .is_none_or(|at| now.saturating_duration_since(at) > Duration::from_millis(250))
+        {
+            return Err(Wait::new("looking_stale"));
         }
-        let me = world.player()?.position;
-        self.candidates
+        if let Some(reason) = self.blocked {
+            return Err(reason);
+        }
+        // Rank valid pulls first. Only when none qualify does the nearest
+        // rejected candidate explain the wait, with the same tie break.
+        let (_, _, decision) = self
+            .candidates
             .iter()
             .copied()
             .filter_map(|target| {
                 let point = target.position(world)?;
-                if skip(target)
-                    || self.claimed(target.key, now)
-                    || distance(plan, point) <= plan.radius
+                let index = if skip(target) || self.claimed(target.key, now) {
+                    Err(Wait::actor("all_skipped", target.key.0))
+                } else if distance(plan, point) > plan.radius
+                    && let Some(i) = spawn_index(plan, world, target, point)
                 {
-                    return None;
-                }
-                spawn_index(plan, world, target, point)?;
-                Some((gap(me, [point.x, point.y, point.z]), target))
+                    Ok(i)
+                } else {
+                    Err(Wait::actor("outside_plan", target.key.0))
+                };
+                let decision = index.map(|i| (target, point, i));
+                Some((gap(me, [point.x, point.y, point.z]), target.key, decision))
             })
-            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.key.cmp(&b.1.key)))
-            .map(|(_, t)| t)
+            .min_by(|(da, ka, a), (db, kb, b)| {
+                a.is_err()
+                    .cmp(&b.is_err())
+                    .then_with(|| da.total_cmp(db))
+                    .then_with(|| ka.cmp(kb))
+            })
+            .ok_or_else(|| Wait::new("none_seen"))?;
+        decision
     }
 }
 
@@ -487,16 +527,9 @@ impl Track {
             .position;
         self.failed
             .retain(|target, until| *until > now && world.session_id() == Some(target.admission));
-        let target = host
-            .sight
-            .pick(plan, world, now, |t| {
-                self.failed.contains_key(&t) || host.approach_deferred(t.key, now)
-            })
-            .ok_or_else(|| Wait::new("no_target"))?;
-        let p = target
-            .position(world)
-            .ok_or_else(|| Wait::new("target_lost"))?;
-        let index = spawn_index(plan, world, target, p).ok_or_else(|| Wait::new("target_moved"))?;
+        let (target, p, index) = host.sight.pick(plan, world, me, now, |t| {
+            self.failed.contains_key(&t) || host.approach_deferred(t.key, now)
+        })?;
         let hard = plan.spawns[index].hard;
         let crowded = plan.healer_player.is_some()
             && world
