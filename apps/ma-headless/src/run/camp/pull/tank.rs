@@ -1,7 +1,7 @@
 //! A separate watch per observer. Only group speech and visible actions
 //! can release a person's hold. Losing sight never supplies an answer.
 use super::{Key, Plan, distance};
-use crate::host::Host;
+use crate::host::{Host, Wait};
 use eq_client_agent::observed_roster;
 use eq_client_core::PostureState;
 use std::time::{Duration, Instant};
@@ -209,17 +209,16 @@ impl Watch {
         true
     }
 
-    pub(super) fn ready(&mut self, host: &mut Host, now: Instant) -> bool {
-        if self
-            .people
-            .iter()
-            .any(|p| p.away.is_some() || p.low.is_some())
-        {
-            return false;
+    pub(super) fn wait(&mut self, host: &mut Host, plan: &Plan, now: Instant) -> Option<Wait> {
+        for (p, name) in self.people.iter().zip(&plan.essential_players) {
+            if p.away.is_some() {
+                return Some(host.member_wait("away", name));
+            }
+            if p.low.is_some() {
+                return Some(host.member_wait("low_mana", name));
+            }
         }
-        let Some((tank, key)) = self.tank else {
-            return true;
-        };
+        let (tank, key) = self.tank?;
         if self.people[tank]
             .active
             .is_some_and(|last| now.saturating_duration_since(last) >= IDLE)
@@ -227,6 +226,6 @@ impl Watch {
             self.unanswered = true;
         }
         host.ask_tank(self.unanswered.then_some(key), now, IDLE);
-        !self.unanswered
+        self.unanswered.then(|| Wait::actor("tank_reply", key.0))
     }
 }

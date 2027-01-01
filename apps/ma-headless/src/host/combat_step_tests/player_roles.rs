@@ -103,11 +103,15 @@ fn optional_members_hold_until_departure_even_when_out_of_sight() {
     p.plan.essential_players.clear();
     line_at(&mut p, 0, "Guest", "hold", 0);
     assert_eq!(p.tick(0), Phase::Hold);
+    let holder = p.slots[0].host.member_wait("hold", "Guest");
+    assert_eq!(p.pull.wait_reason(), Some(holder));
     p.event(0, 1, WorldEvent::Despawn(91));
     assert!(p.slots[0].host.pulls_held(p.start, false));
     assert_eq!(p.retry(1), Phase::Hold);
+    assert_eq!(p.pull.wait_reason(), Some(holder));
     roster(&mut p, 0, 2, false);
     assert!(matches!(p.retry(2), Phase::WalkOut(_)));
+    assert_ne!(p.pull.wait_reason(), Some(holder));
 }
 
 #[test]

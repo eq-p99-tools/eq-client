@@ -131,6 +131,7 @@ pub(crate) struct Track {
     #[cfg(test)]
     pub(crate) withdrawals: Vec<String>,
     pub tag: Option<Key>,
+    wait: crate::host::WaitLog,
     watch: tank::Watch,
     cover: cover::Cover,
     active: Option<Flight>,

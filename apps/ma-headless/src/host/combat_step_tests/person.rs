@@ -83,7 +83,19 @@ fn a_caster_needs_known_mana_before_answering_ready() {
         retreat::line_at(&mut p, 0, "Guest", "ready?", at);
         let host = &mut p.slots[0].host;
         host.mana.percent = percent;
-        host.group_line(p.start + Duration::from_secs(at), false);
+        let now = p.start + Duration::from_secs(at);
+        host.group_line(now, false);
+        host.log_rest(now);
+        assert_eq!(host.signals.rest_log.current().is_some(), at == 11);
+        if at == 11 {
+            host.controller.as_mut().unwrap().set_healer(true);
+            host.log_rest(now);
+            assert_eq!(
+                host.signals.rest_log.current(),
+                Some(crate::host::Wait::new("healer_busy"))
+            );
+            host.controller.as_mut().unwrap().set_healer(false);
+        }
         assert_eq!(roles::lines(&p, 0), [answer]);
     }
 }

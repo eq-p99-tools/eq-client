@@ -3,7 +3,7 @@
 use super::super::{Orders, Phase};
 use super::{Key, Observer, Plan, Pull, Track, distance, local};
 use crate::{
-    host::{Host, Shot},
+    host::{Host, Shot, Wait},
     session::Session,
 };
 use eq_client_agent::{AgentObservation, GoalDirective};
@@ -254,6 +254,11 @@ impl Pull {
     }
 
     #[cfg(test)]
+    pub(crate) fn wait_reason(&self) -> Option<Wait> {
+        self.tracks[0].wait.current()
+    }
+
+    #[cfg(test)]
     pub(crate) fn skipped_targets(&self) -> usize {
         self.tracks[0].failed.len()
     }
@@ -294,6 +299,11 @@ impl Pull {
             track.watch.observe(plan, host, now, pulling);
             let held = host.pulls_held(now, pulling);
             if host.retreat.called() || !pulling {
+                track.wait.report(
+                    host.slot,
+                    "pull_wait",
+                    pulling.then(|| Wait::new("retreat")),
+                );
                 host.consider_split(false, false, now);
                 track.withdraw(
                     host.slot,
@@ -308,17 +318,9 @@ impl Pull {
                 track.tag = None;
                 continue;
             }
-            let ready = matches!(track.walk, Walk::Waiting | Walk::Done(_))
-                && !held
-                && host.ready_to_pull(now)
-                && host
-                    .camp_member(now)
-                    .is_some_and(|me| plan.at_camp(me.position))
-                && host.camp_threats(now).next().is_none()
-                && host.sees_support(plan, now, false)
-                && track.watch.ready(host, now);
+            let wait = track.blocked(plan, host, now, held);
             host.sight.watch();
-            directives[index] = track.step(plan, host, now, ready, held);
+            directives[index] = track.step(plan, host, now, wait, held);
             let outside = host
                 .camp_member(now)
                 .is_some_and(|m| distance(plan, m.position) > plan.radius);
@@ -427,16 +429,74 @@ impl Track {
         None
     }
 
-    fn depart(&mut self, plan: &Plan, host: &mut Host, now: Instant) -> Option<Phase> {
-        let world = host.pull_world(now)?;
-        let me = world.player()?.position;
+    fn blocked(&mut self, plan: &Plan, host: &mut Host, now: Instant, held: bool) -> Option<Wait> {
+        match self.walk {
+            Walk::Out { target, .. } => return Some(Wait::actor("out", target.key.0)),
+            Walk::Tag { target, .. } => return Some(Wait::actor("tag", target.key.0)),
+            Walk::Home { target, .. } => return Some(Wait::actor("home", target.key.0)),
+            Walk::Handover => return Some(Wait::new("handover")),
+            Walk::Waiting | Walk::Done(_) => {}
+        }
+        if held {
+            return Some(host.pull_holder());
+        }
+        if let Some((id, _)) = host.camp_threats(now).next() {
+            return Some(Wait::actor("threat", id));
+        }
+        if let Some(wait) = host.personal_wait(now) {
+            return Some(wait);
+        }
+        if !host
+            .camp_member(now)
+            .is_some_and(|me| plan.at_camp(me.position))
+        {
+            return Some(Wait::new("outside_camp"));
+        }
+        host.support_wait(plan, now, false)
+            .or_else(|| self.watch.wait(host, plan, now))
+    }
+
+    fn try_depart(
+        &mut self,
+        plan: &Plan,
+        host: &mut Host,
+        now: Instant,
+        wait: Option<Wait>,
+    ) -> Option<Phase> {
+        let result = if let Some(key) = self.tag {
+            Err(Wait::actor("pending_tag", key.0))
+        } else if self.active.is_some() {
+            Err(Wait::new("active_pull"))
+        } else if let Some(reason) = wait {
+            Err(reason)
+        } else {
+            self.depart(plan, host, now)
+        };
+        self.wait
+            .report(host.slot, "pull_wait", result.as_ref().err().copied());
+        result.ok()
+    }
+
+    fn depart(&mut self, plan: &Plan, host: &mut Host, now: Instant) -> Result<Phase, Wait> {
+        let world = host
+            .pull_world(now)
+            .ok_or_else(|| Wait::new("world_unavailable"))?;
+        let me = world
+            .player()
+            .ok_or_else(|| Wait::new("player_unavailable"))?
+            .position;
         self.failed
             .retain(|target, until| *until > now && world.session_id() == Some(target.admission));
-        let target = host.sight.pick(plan, world, now, |t| {
-            self.failed.contains_key(&t) || host.approach_deferred(t.key, now)
-        })?;
-        let p = target.position(world)?;
-        let index = spawn_index(plan, world, target, p)?;
+        let target = host
+            .sight
+            .pick(plan, world, now, |t| {
+                self.failed.contains_key(&t) || host.approach_deferred(t.key, now)
+            })
+            .ok_or_else(|| Wait::new("no_target"))?;
+        let p = target
+            .position(world)
+            .ok_or_else(|| Wait::new("target_lost"))?;
+        let index = spawn_index(plan, world, target, p).ok_or_else(|| Wait::new("target_moved"))?;
         let hard = plan.spawns[index].hard;
         let crowded = plan.healer_player.is_some()
             && world
@@ -451,9 +511,11 @@ impl Track {
                 })
                 .nth(2)
                 .is_some();
-        if !self.watch.healer_ready(host, now, hard || crowded) || !host.mana_gate(plan, hard, now)
-        {
-            return None;
+        if !self.watch.healer_ready(host, now, hard || crowded) {
+            return Err(Wait::new("healer_reply"));
+        }
+        if let Some(reason) = host.mana_wait(plan, hard, now) {
+            return Err(reason);
         }
         let goal = host.spawn_waypoint(target.key.0).unwrap_or(p);
         let point = [goal.x, goal.y, goal.z];
@@ -463,7 +525,7 @@ impl Track {
             progress: Progress::new(now, gap(me, point), None),
             aim: Some(now),
         };
-        Some(outward(host, target, point, now, &mut Some(now)))
+        Ok(outward(host, target, point, now, &mut Some(now)))
     }
 
     fn stop_reason(
@@ -478,7 +540,7 @@ impl Track {
         } else if !host.sees_tank(plan, now) {
             Some("tank unavailable")
         } else if plan.healer_player.is_some()
-            && (!host.sees_support(plan, now, true) || !self.watch.healer_available())
+            && (host.support_wait(plan, now, true).is_some() || !self.watch.healer_available())
         {
             Some("healer unavailable")
         } else {
@@ -491,7 +553,7 @@ impl Track {
         plan: &Plan,
         host: &mut Host,
         now: Instant,
-        ready: bool,
+        mut wait: Option<Wait>,
         held: bool,
     ) -> Option<Phase> {
         let Some(world) = host.pull_world(now) else {
@@ -504,13 +566,14 @@ impl Track {
         if matches!(self.walk, Walk::Done(until) if now >= until) {
             self.walk = Walk::Waiting;
         }
+        if matches!(self.walk, Walk::Done(_)) && wait.is_none() {
+            wait = Some(Wait::new("retry"));
+        }
+        if matches!(self.walk, Walk::Waiting) {
+            return self.try_depart(plan, host, now, wait);
+        }
+        self.wait.report(host.slot, "pull_wait", wait);
         match &mut self.walk {
-            Walk::Waiting => {
-                if self.active.is_some() || self.tag.is_some() || !ready {
-                    return None;
-                }
-                self.depart(plan, host, now)
-            }
             Walk::Out { target, .. } | Walk::Tag { target, .. } => {
                 let target = *target;
                 let p = match target.approach_position(host, world, now) {
@@ -581,7 +644,7 @@ impl Track {
                 // The normal return handles inner arrival and blocked arrivals.
                 None
             }
-            Walk::Handover | Walk::Done(_) => None,
+            Walk::Waiting | Walk::Handover | Walk::Done(_) => None,
         }
     }
 

@@ -7,6 +7,8 @@ mod defense;
 mod healing;
 pub(crate) use healing::TANK_LIMIT;
 mod mana;
+mod waits;
+pub(crate) use waits::{Wait, WaitLog};
 mod motion;
 mod queue;
 mod ranged;
@@ -904,33 +906,11 @@ impl Host {
     }
 
     pub(crate) fn camp_rested(&self, now: Instant) -> bool {
-        self.camp_member(now).is_some_and(|m| !m.fighting)
-            && self
-                .world
-                .observed_player_health()
-                .is_some_and(|hp| hp >= self.options.rest_below())
-            && self
-                .controller
-                .as_ref()
-                .is_some_and(|a| !a.resting_for_health())
-            && !self.world.attack().on()
-            && !self.world.attack_off_waits()
+        self.rest_wait(now).is_none()
     }
 
     pub(crate) fn ready_to_pull(&self, now: Instant) -> bool {
-        self.camp_rested(now)
-            && !self.recovery.pending()
-            && self.goal_bound
-            && self.camp_phase == Some(Phase::Hold)
-            && self.gap.is_none()
-            && self.controller.as_ref().is_some_and(|agent| {
-                agent.armed()
-                    && !agent.under_attack(&self.world, self.elapsed(now))
-                    && matches!(
-                        agent.base_goal(),
-                        eq_client_agent::GoalDirective::HoldCamp { .. }
-                    )
-            })
+        self.personal_wait(now).is_none()
     }
 
     pub fn camp_member(&self, now: Instant) -> Option<Member<'_>> {

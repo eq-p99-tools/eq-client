@@ -713,6 +713,14 @@ If the server refuses a spell for lack of mana, the cleric waits until
 its mana rises above the value at refusal before trying that spell on
 anyone. It can sit in the meantime or use a different affordable spell.
 
+In the run log, `pull_wait` shows what holds the next pull or which
+part of the walk is in progress. After a caster calls low mana,
+`mana_rest` shows whether it is sitting or what keeps it up. Each
+slot logs a line when the reason or member changes and `clear` when
+the wait ends. `spawn` is a local spawn number and `roster` is a
+one-based group position. Zero means the field does not apply or the
+identity is unavailable. These lines continue after recording stops.
+
 At a quiet camp, a cleric with a memorized direct heal uses the first
 single-target maximum-health buff it can cast. It checks itself and then
 nearby group members. Heals and cures come first. Each buff must leave

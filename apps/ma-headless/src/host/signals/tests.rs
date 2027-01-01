@@ -55,6 +55,10 @@ fn accepts_only_the_whole_displayed_group_line_from_a_current_player() {
         now,
     );
     assert!(!s.permits(now, false, TEAM, &roster));
+    assert_eq!(
+        s.mana_wait(now, false, TEAM, &roster),
+        Some(Wait::actor("low_mana", 9))
+    );
 }
 
 #[test]
