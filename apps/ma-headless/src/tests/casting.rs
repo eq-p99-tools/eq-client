@@ -593,6 +593,67 @@ fn a_healer_cures_a_group_member_only_after_a_visible_landing() {
 }
 
 #[test]
+fn a_refused_heal_waits_for_more_mana_even_after_the_retry_and_recast() {
+    let mut rig = after_heal();
+    // The file says 25. The server refuses the cast at 27 and needs 28.
+    rig.host.motion.spells = spells::Spells::test_spells(&[&[
+        (9, "100"),
+        (19, "25"),
+        (20, "25"),
+        (83, "1"),
+        (105, "1"),
+    ]]);
+    rig.now += Duration::from_secs(4);
+    rig.receive(ClientEvent::World(WorldEvent::Mana(27)));
+    rig.receive(ClientEvent::World(WorldEvent::HealthPercent {
+        spawn_id: 42,
+        percent: 30,
+    }));
+    rig.tick(0);
+    let ClientCommand::Casting(cmd) = rig.sent.try_recv().unwrap() else {
+        panic!("expected a heal");
+    };
+    let CastCommand::Spell {
+        request_id,
+        spell_id: 73,
+        ..
+    } = cmd.command
+    else {
+        panic!("wrong spell");
+    };
+    rig.receive(ClientEvent::World(pending()));
+    rig.receive(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+        session_id: 7,
+        event: CastAnswer::ProducerSettled {
+            producer: CastProducerKey::Gem { request_id },
+            outcome: CastProducerOutcome::StatePublished,
+        },
+    })));
+    rig.receive(ClientEvent::World(WorldEvent::Spell(
+        SpellUpdate::Interrupted {
+            caster_id: 9,
+            message_id: 199,
+            caster_name: None,
+        },
+    )));
+    assert!(rig.host.cast.is_none());
+    for mana in [27, 26, 27] {
+        rig.now += Duration::from_secs(5);
+        rig.receive(ClientEvent::World(WorldEvent::Mana(mana)));
+        rig.tick(0);
+        assert!(
+            !rig.sent
+                .try_iter()
+                .any(|c| matches!(c, ClientCommand::Casting(_)))
+        );
+    }
+    rig.now += Duration::from_secs(1);
+    rig.receive(ClientEvent::World(WorldEvent::Mana(28)));
+    rig.tick(0);
+    land_heal(&mut rig);
+}
+
+#[test]
 fn a_healer_uses_the_same_gem_twice_in_one_admission() {
     let mut rig = after_heal();
     // The healer's one-second retry has passed, but the gem is still cooling down.

@@ -50,6 +50,8 @@ pub(super) struct Healer {
     blind: BTreeMap<Key, Instant>,
     buffed: BTreeMap<Key, (u32, Instant)>,
     pub(super) retry: BTreeMap<u16, Instant>,
+    /// Mana at the last server refusal, by spell across all gems and patients.
+    short: BTreeMap<u32, u32>,
     next: Option<Instant>,
     up: Option<Instant>,
 }
@@ -68,6 +70,7 @@ impl Healer {
         self.blind.clear();
         self.buffed.clear();
         self.retry.clear();
+        self.short.clear();
         self.next = None;
         self.up = None;
     }
@@ -80,6 +83,10 @@ impl Healer {
         now: Instant,
     ) {
         use eq_client_core::combat::{DamageOutcome, SPELL_DAMAGE_KIND};
+
+        if let Some(mana) = world.vitals().mana {
+            self.short.retain(|_, refused| mana <= *refused);
+        }
 
         // A landing can precede the first slot report. Once the cleric
         // sees the buff in a slot, the list replaces the estimate.
@@ -162,6 +169,13 @@ impl Healer {
         }
     }
 
+    pub(super) fn insufficient_mana(&mut self, spell: u32, mana: u32) {
+        // A local High Keep run showed repeated refusals even though the
+        // file cost fit. Do not keep standing up to try the same spell.
+        self.short.insert(spell, mana);
+        self.up = None;
+    }
+
     pub(super) fn completed(&mut self, target: u16, result: ResultOfCast, now: Instant) {
         // Wait for fresh health after a landing. A bad target must not
         // starve somebody else who is within range.
@@ -207,6 +221,12 @@ fn suitable(data: &Definition, care: Care) -> bool {
 }
 
 impl Host {
+    pub(super) fn waiting_for_mana(&self, spell: u32) -> bool {
+        self.healer
+            .as_ref()
+            .is_some_and(|h| h.short.contains_key(&spell))
+    }
+
     pub(crate) fn configure_healer(&mut self, limits: Vec<u8>, tank_player: Option<String>) {
         self.healer = Some(Healer {
             limits,
@@ -278,7 +298,8 @@ impl Host {
                 let spell = (*id)?;
                 let slot = u8::try_from(slot).ok()?;
                 let data = self.learned(spell, care)?;
-                if data.mana? > available
+                if self.waiting_for_mana(spell)
+                    || data.mana? > available
                     || patient.distance > data.range?
                     || !self
                         .world

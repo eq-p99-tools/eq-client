@@ -128,6 +128,19 @@ fn a_badly_hurt_tank_goes_before_a_member_who_is_a_little_lower() {
 }
 
 #[test]
+fn a_mana_refusal_releases_the_standing_hold_and_only_blocks_one_spell() {
+    let mut healer = Healer::default();
+    let now = Instant::now();
+    healer.completed(4, ResultOfCast::NoMana, now);
+    healer.insufficient_mana(73, 27);
+    assert!(!healer.busy(false, Some(Phase::Hold), now));
+    assert_eq!(healer.short.get(&73), Some(&27));
+    assert!(!healer.short.contains_key(&75));
+    healer.reset();
+    assert!(healer.short.is_empty());
+}
+
+#[test]
 fn the_healer_stays_up_between_casts_but_a_retreat_breaks_one_off() {
     let mut healer = Healer::default();
     let now = Instant::now();

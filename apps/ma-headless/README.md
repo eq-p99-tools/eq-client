@@ -709,6 +709,10 @@ attacks for fifteen seconds. At stand-up it lists attackers still seen nearby
 separately from those whose departure or presence is unknown. An unconfirmed
 roll remains unknown.
 
+If the server refuses a spell for lack of mana, the cleric waits until
+its mana rises above the value at refusal before trying that spell on
+anyone. It can sit in the meantime or use a different affordable spell.
+
 At a quiet camp, a cleric with a memorized direct heal uses the first
 single-target maximum-health buff it can cast. It checks itself and then
 nearby group members. Heals and cures come first. Each buff must leave
