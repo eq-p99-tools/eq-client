@@ -62,6 +62,8 @@ _CALM_NEARBY_RADIUS = 60.0
 _LOW_HP_PCT_THRESHOLD = 40
 # Matches `Phase::Escape` (`stop_radius: 3.0`) in apps/ma-headless/src/run/camp.rs.
 _RETREAT_STOP_RADIUS = 3.0
+# Default window for counting an action change taken back within one second.
+FLICKER_WINDOW_MS = 1_000
 
 
 class InvalidRecordingGaps(ValueError):
@@ -2042,6 +2044,220 @@ def summarize_recording_training_value(
     return RecordingTrainingValue(file=file_summary, by_character=tuple(char_reports))
 
 
+@dataclass(frozen=True, slots=True)
+class SlotFlickerStats:
+    """Count of attack, target, and movement changes taken back within `window_ms` for one slot."""
+
+    slot: int
+    frames: int
+    duration_sec: float
+    attack: int = 0
+    target: int = 0
+    movement: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.attack + self.target + self.movement
+
+    @property
+    def total_per_hour(self) -> float:
+        return (self.total * 3600.0 / self.duration_sec) if self.duration_sec > 0.0 else 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "slot": self.slot,
+            "frames": self.frames,
+            "duration_sec": round(self.duration_sec, 1),
+            "attack": self.attack,
+            "target": self.target,
+            "movement": self.movement,
+            "total": self.total,
+            "attack_per_hour": round(
+                (self.attack * 3600.0 / self.duration_sec) if self.duration_sec > 0.0 else 0.0, 2
+            ),
+            "target_per_hour": round(
+                (self.target * 3600.0 / self.duration_sec) if self.duration_sec > 0.0 else 0.0, 2
+            ),
+            "movement_per_hour": round(
+                (self.movement * 3600.0 / self.duration_sec) if self.duration_sec > 0.0 else 0.0, 2
+            ),
+            "total_per_hour": round(self.total_per_hour, 2),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingFlickerSummary:
+    """Per-character and total flicker counts for a played recording."""
+
+    window_ms: int
+    attack: int
+    target: int
+    movement: int
+    total: int
+    by_character: tuple[SlotFlickerStats, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "window_ms": self.window_ms,
+            "attack": self.attack,
+            "target": self.target,
+            "movement": self.movement,
+            "total": self.total,
+            "by_character": [c.to_dict() for c in self.by_character],
+        }
+
+
+def _count_segment_flickers(
+    frames: Sequence[TrajectoryFrame],
+    *,
+    window_ms: int = FLICKER_WINDOW_MS,
+) -> tuple[int, int, int]:
+    """Count attack, target, and movement changes taken back within `window_ms` in one segment.
+
+    A change `old -> new` (`new != old`) at `t_change` is counted as a flicker when the very next
+    change returns to `old` at `t_revert` with `0 < t_revert - t_change <= window_ms`.
+    State resets on `SelfDied` / `SelfRespawned` / `ZoneChanged` or non-positive time jumps.
+    """
+    if not frames:
+        return 0, 0, 0
+
+    atk_flickers = 0
+    tgt_flickers = 0
+    mov_flickers = 0
+
+    # Track `(current_state, last_change: (prev_state, change_tick_ms) | None)`.
+    atk_state: bool | None = None
+    atk_last: tuple[bool, int] | None = None
+    tgt_state: int | None = None
+    tgt_initialized = False
+    tgt_last: tuple[int | None, int] | None = None
+    mov_state: str | None = None
+    mov_last: tuple[str, int] | None = None
+    prev_tick_ms: int | None = None
+
+    for frame in frames:
+        tick_ms = int(frame.obs.tick_ms)
+        has_jump = any(ev.kind in _JUMP_EVENT_KINDS for ev in frame.obs.events)
+        if has_jump or (
+            prev_tick_ms is not None
+            and (tick_ms < prev_tick_ms or tick_ms - prev_tick_ms > _MAX_CONTIGUOUS_TICK_MS)
+        ):
+            atk_state = None
+            atk_last = None
+            tgt_state = None
+            tgt_initialized = False
+            tgt_last = None
+            mov_state = None
+            mov_last = None
+        prev_tick_ms = tick_ms
+
+        # 1. Attack on/off flicker (policy commands only; server drops on mob death reset state).
+        obs_atk = bool(frame.obs.self_state.auto_attack_on)
+        cmd_atk = frame.intent.combat.auto_attack
+        if atk_state is None:
+            atk_state = obs_atk
+        if cmd_atk is not None:
+            next_atk = bool(cmd_atk)
+            if next_atk != atk_state:
+                if (
+                    atk_last is not None
+                    and next_atk == atk_last[0]
+                    and 0 < tick_ms - atk_last[1] <= window_ms
+                ):
+                    atk_flickers += 1
+                atk_last = (atk_state, tick_ms)
+                atk_state = next_atk
+        elif obs_atk != atk_state:
+            # Server changed auto-attack without a command (e.g. target died); do not count.
+            atk_state = obs_atk
+            atk_last = None
+
+        # 2. Target flicker (`A -> B -> A` within `window_ms`).
+        obs_tgt = None if frame.obs.target is None else int(frame.obs.target.spawn_id)
+        cmd_tgt = frame.intent.combat.target
+        if cmd_tgt is not None and cmd_tgt.kind == "Select" and cmd_tgt.spawn_id is not None:
+            next_tgt: int | None = int(cmd_tgt.spawn_id)
+        elif cmd_tgt is not None and cmd_tgt.kind == "Clear":
+            next_tgt = None
+        else:
+            next_tgt = obs_tgt
+
+        if not tgt_initialized:
+            tgt_state = next_tgt
+            tgt_initialized = True
+        elif next_tgt != tgt_state:
+            if (
+                tgt_last is not None
+                and next_tgt == tgt_last[0]
+                and 0 < tick_ms - tgt_last[1] <= window_ms
+            ):
+                tgt_flickers += 1
+            tgt_last = (tgt_state, tick_ms)
+            tgt_state = next_tgt
+
+        # 3. Movement mode flicker (`M1 -> M2 -> M1` within `window_ms`).
+        next_mov = str(frame.intent.locomotion.kind)
+        if mov_state is None:
+            mov_state = next_mov
+        elif next_mov != mov_state:
+            if (
+                mov_last is not None
+                and next_mov == mov_last[0]
+                and 0 < tick_ms - mov_last[1] <= window_ms
+            ):
+                mov_flickers += 1
+            mov_last = (mov_state, tick_ms)
+            mov_state = next_mov
+
+    return atk_flickers, tgt_flickers, mov_flickers
+
+
+def summarize_recording_flicker(
+    segments: Sequence[EpisodeSegment],
+    *,
+    window_ms: int = FLICKER_WINDOW_MS,
+) -> RecordingFlickerSummary:
+    """Summarize attack, target, and movement flickers within `window_ms` per character slot."""
+    if window_ms <= 0:
+        raise ValueError(f"window_ms must be positive, got {window_ms}")
+    by_slot: dict[int, list[int | float]] = {}
+    for seg in segments:
+        if not seg.frames:
+            continue
+        slot = int(seg.key[0])
+        atk_f, tgt_f, mov_f = _count_segment_flickers(seg.frames, window_ms=window_ms)
+        dur_sec = len(seg.frames) * _NOMINAL_TICK_SEC
+        acc = by_slot.setdefault(slot, [0, 0.0, 0, 0, 0])
+        acc[0] = int(acc[0]) + len(seg.frames)
+        acc[1] = float(acc[1]) + dur_sec
+        acc[2] = int(acc[2]) + atk_f
+        acc[3] = int(acc[3]) + tgt_f
+        acc[4] = int(acc[4]) + mov_f
+
+    chars = tuple(
+        SlotFlickerStats(
+            slot=slot,
+            frames=int(acc[0]),
+            duration_sec=float(acc[1]),
+            attack=int(acc[2]),
+            target=int(acc[3]),
+            movement=int(acc[4]),
+        )
+        for slot, acc in sorted(by_slot.items())
+    )
+    total_atk = sum(c.attack for c in chars)
+    total_tgt = sum(c.target for c in chars)
+    total_mov = sum(c.movement for c in chars)
+    return RecordingFlickerSummary(
+        window_ms=window_ms,
+        attack=total_atk,
+        target=total_tgt,
+        movement=total_mov,
+        total=total_atk + total_tgt + total_mov,
+        by_character=chars,
+    )
+
+
 def format_inspection_report(report: dict[str, Any]) -> str:
     """Format one `inspect_recording` dict as a compact, human-readable text report."""
     tv = report["training_value"]
@@ -2079,10 +2295,28 @@ def format_inspection_report(report: dict[str, Any]) -> str:
         ),
         f"  Retreat: {fsum['retreat_sec']:.1f}s | Deaths: {fsum['deaths']} | Lost: {lost_str}",
     ]
+    flicker = report.get("flicker")
+    if isinstance(flicker, dict):
+        lines.append(
+            f"  Flicker (<={flicker['window_ms']}ms): total={flicker['total']} "
+            f"(attack={flicker['attack']}, target={flicker['target']}, "
+            f"movement={flicker['movement']})"
+        )
+    flicker_by_slot: dict[int, dict[str, Any]] = {}
+    if isinstance(flicker, dict):
+        for fc in flicker.get("by_character", ()):
+            flicker_by_slot[int(fc["slot"])] = fc
     if chars:
         lines.append("  Per character:")
         for c in chars:
             roles_str = ",".join(c["roles"]) if c["roles"] else "-"
+            fc = flicker_by_slot.get(int(c["slot"]))
+            flk_str = (
+                f" | flicker={fc['total']}(atk={fc['attack']},tgt={fc['target']},"
+                f"mov={fc['movement']},{fc['total_per_hour']:.1f}/hr)"
+                if fc is not None
+                else ""
+            )
             lines.append(
                 f"    slot {c['slot']} ({roles_str}, {c['frames']}f): "
                 f"4+={c['fights_with_4plus_attackers']}f/"
@@ -2093,7 +2327,7 @@ def format_inspection_report(report: dict[str, Any]) -> str:
                 f"both={c['choices_while_being_hit_calm_and_low_hp']}) | "
                 f"multi={c['choices_among_several']} sw={c['target_switches']} "
                 f"ast={c['assists']} tnt={c['taunts']} | "
-                f"retreat={c['retreat_sec']:.1f}s deaths={c['deaths']}"
+                f"retreat={c['retreat_sec']:.1f}s deaths={c['deaths']}{flk_str}"
             )
     warnings: list[str] = []
     warnings.extend(report.get("velocity_warnings", ()))
@@ -2136,6 +2370,7 @@ def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
     training_value = summarize_recording_training_value(
         applied.segments, lost_frames=lost_frames, gap_offsets=gap_offsets
     )
+    flicker = summarize_recording_flicker(applied.segments)
     return {
         "path": given_path,
         "file": path.name,
@@ -2151,6 +2386,7 @@ def inspect_recording(eqtraj_path: Path | str) -> dict[str, Any]:
         "frames_excluded": applied.excluded_frame_count,
         "frames_kept": applied.kept_frame_count,
         "training_value": training_value.to_dict(),
+        "flicker": flicker.to_dict(),
         "segments": [
             {
                 "key": list(seg.key),

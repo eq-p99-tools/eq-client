@@ -20,6 +20,7 @@ import contextlib
 import copy
 import dataclasses
 import logging
+import math
 import socket
 import struct
 import time
@@ -162,11 +163,26 @@ TerminalCallback = Callable[[list[TerminalStepRecord]], None]
 DisconnectCallback = Callable[[int], None]
 
 
+def _validate_temperature(temperature: float) -> float:
+    temp = float(temperature)
+    if not math.isfinite(temp) or temp <= 0.0:
+        raise ValueError(f"temperature must be finite and positive, got {temperature!r}")
+    return temp
+
+
 def _sample_categorical(
-    logits: Tensor, mask: Tensor, *, deterministic: bool, generator: torch.Generator | None
+    logits: Tensor,
+    mask: Tensor,
+    *,
+    deterministic: bool,
+    generator: torch.Generator | None,
+    temperature: float = 1.0,
 ) -> tuple[Tensor, Tensor]:
     """Sample or argmax a masked categorical head in FP32, returning `(indices, log_probs)`."""
+    temp = _validate_temperature(temperature)
     safe_logits = masked_logits(logits, mask)
+    if not deterministic and temp != 1.0:
+        safe_logits = safe_logits / temp
     log_probs = torch.log_softmax(safe_logits, dim=-1)
     if deterministic:
         idx = safe_logits.argmax(dim=-1)
@@ -183,10 +199,15 @@ def _sample_squashed_steer(
     *,
     deterministic: bool,
     generator: torch.Generator | None,
+    temperature: float = 1.0,
 ) -> tuple[Tensor, Tensor]:
     """Sample or take mean of `tanh`-squashed 3D steer in `[-1, 1]^3`, returning `(steer, lp)`."""
+    temp = _validate_temperature(temperature)
     mean_f = mean.float()
-    std_f = log_std.float().exp()
+    effective_log_std = log_std.float()
+    if not deterministic and temp != 1.0:
+        effective_log_std = effective_log_std + math.log(temp)
+    std_f = effective_log_std.exp()
     if deterministic:
         raw = torch.atanh(torch.clamp(mean_f, -0.9999, 0.9999))
         action = mean_f
@@ -201,7 +222,7 @@ def _sample_squashed_steer(
     pre_mean = torch.atanh(torch.clamp(mean_f, -0.9999, 0.9999))
     var = std_f.pow(2)
     gauss_lp = -0.5 * (
-        ((raw - pre_mean).pow(2) / var) + 2.0 * log_std.float() + np.log(2.0 * np.pi)
+        ((raw - pre_mean).pow(2) / var) + 2.0 * effective_log_std + np.log(2.0 * np.pi)
     )
     jacobian = torch.log(torch.clamp(1.0 - action.pow(2), min=1e-6))
     lp = (gauss_lp - jacobian).sum(dim=-1)
@@ -218,6 +239,7 @@ class PolicyServerEngine:
         device: torch.device | str = "cpu",
         use_bf16: bool = True,
         deterministic: bool = True,
+        temperature: float = 1.0,
         policy_version: int = 0,
         rollout_horizon: int = 512,
         watch_checkpoint: Path | str | None = None,
@@ -229,6 +251,7 @@ class PolicyServerEngine:
     ) -> None:
         if rollout_horizon <= 0:
             raise ValueError(f"rollout_horizon must be positive, got {rollout_horizon}")
+        self.temperature = _validate_temperature(temperature)
         self.device = torch.device(device)
         self.use_bf16 = bool(
             use_bf16 and self.device.type == "cuda" and torch.cuda.is_bf16_supported()
@@ -595,6 +618,7 @@ class PolicyServerEngine:
             ptr_mask_t,
             deterministic=self.deterministic,
             generator=self._generator,
+            temperature=self.temperature,
         )
         ptr_idx_list = ptr_idx_t.cpu().tolist()
 
@@ -628,30 +652,35 @@ class PolicyServerEngine:
             loco_mask_t,
             deterministic=self.deterministic,
             generator=self._generator,
+            temperature=self.temperature,
         )
         steer_t, steer_lp_t = _sample_squashed_steer(
             out.steer_mean,
             out.steer_log_std,
             deterministic=self.deterministic,
             generator=self._generator,
+            temperature=self.temperature,
         )
         atk_idx_t, atk_lp_t = _sample_categorical(
             out.auto_attack_logits,
             atk_mask_t,
             deterministic=self.deterministic,
             generator=self._generator,
+            temperature=self.temperature,
         )
         ab_idx_t, ab_lp_t = _sample_categorical(
             out.ability_logits,
             ab_mask_t,
             deterministic=self.deterministic,
             generator=self._generator,
+            temperature=self.temperature,
         )
         pos_idx_t, pos_lp_t = _sample_categorical(
             out.posture_logits,
             pos_mask_t,
             deterministic=self.deterministic,
             generator=self._generator,
+            temperature=self.temperature,
         )
 
         # Update per-agent hidden states
@@ -973,6 +1002,7 @@ def load_engine_from_checkpoint(
     featurizer_config: FeaturizerConfig | None = None,
     device: str = "cuda",
     deterministic: bool = True,
+    temperature: float = 1.0,
     rollout_horizon: int = 512,
     watch: bool = False,
 ) -> PolicyServerEngine:
@@ -1004,6 +1034,7 @@ def load_engine_from_checkpoint(
         model,
         device=resolved_device,
         deterministic=deterministic,
+        temperature=temperature,
         policy_version=version,
         rollout_horizon=rollout_horizon,
         watch_checkpoint=checkpoint_path if watch else None,

@@ -192,6 +192,157 @@ def test_post_death_return_flags_exclude_walk_back_across_episode_and_reset_on_g
     assert flags_with_gap == [False, True, True, False, False]
 
 
+def test_post_death_return_spans_double_zone_change_and_spawn_id_change() -> None:
+    """Two ZoneChanged hops with changing spawn/admission/episode IDs stay one walk-back."""
+    camp_pos = (10.0, 20.0, 0.0)
+    bind_pos = (-250.0, 20.0, 0.0)
+    watch_pos = (-160.0, 20.0, 0.0)
+
+    def _obs_at(
+        tick_ms: int,
+        *,
+        spawn_id: int,
+        admission_id: int,
+        pos: tuple[float, float, float],
+        goal_kind: str,
+        camp_center: tuple[float, float, float] = camp_pos,
+        posture: str = "Standing",
+        events: tuple[AgentEvent, ...] = (),
+    ):
+        base = _make_obs(
+            tick_ms=tick_ms,
+            goal_kind=goal_kind,
+            posture=posture,
+            events=events,
+        )
+        goal = (
+            dataclasses.replace(base.goal, x=camp_center[0], y=camp_center[1], z=camp_center[2])
+            if goal_kind == "HoldCamp"
+            else base.goal
+        )
+        return dataclasses.replace(
+            base,
+            admission_id=admission_id,
+            goal=goal,
+            self_state=dataclasses.replace(base.self_state, spawn_id=spawn_id, pos=pos),
+        )
+
+    frames = [
+        # 0: Normal camp hold at (10, 20), spawn_id=234, admission_id=100.
+        _make_frame(
+            _obs_at(1000, spawn_id=234, admission_id=100, pos=camp_pos, goal_kind="HoldCamp"),
+            episode_id=1,
+            tick_id=1,
+        ),
+        # 1: SelfDied at camp.
+        _make_frame(
+            _obs_at(
+                1100,
+                spawn_id=234,
+                admission_id=100,
+                pos=camp_pos,
+                goal_kind="AssistMember",
+                posture="Dead",
+                events=(AgentEvent(kind="SelfDied"),),
+            ),
+            episode_id=1,
+            tick_id=2,
+        ),
+        # 2: First ZoneChanged + SelfRespawned in public bind zone (spawn_id=1005, admission=200).
+        _make_frame(
+            _obs_at(
+                1500,
+                spawn_id=1005,
+                admission_id=200,
+                pos=bind_pos,
+                goal_kind="MoveTo",
+                events=(
+                    AgentEvent(kind="ZoneChanged", zone="qeytoqrg", admission_id=200),
+                    AgentEvent(kind="SelfRespawned", zone="qeytoqrg"),
+                ),
+            ),
+            episode_id=2,
+            tick_id=3,
+            episode_reset=True,
+            recurrent_reset=True,
+        ),
+        # 3: Second ZoneChanged hopping into the instanced zone copy (spawn_id=245, admission=300).
+        _make_frame(
+            _obs_at(
+                5000,
+                spawn_id=245,
+                admission_id=300,
+                pos=bind_pos,
+                goal_kind="MoveTo",
+                events=(AgentEvent(kind="ZoneChanged", zone="qeytoqrg", admission_id=300),),
+            ),
+            episode_id=3,
+            tick_id=4,
+            episode_reset=True,
+            recurrent_reset=True,
+        ),
+        # 4: Watch spot HoldCamp outside own camp -> graded (False), walk-back continues.
+        _make_frame(
+            _obs_at(
+                8000,
+                spawn_id=245,
+                admission_id=300,
+                pos=watch_pos,
+                goal_kind="HoldCamp",
+                camp_center=watch_pos,
+            ),
+            episode_id=4,
+            tick_id=5,
+            episode_reset=True,
+        ),
+        # 5: Second MoveTo leg back to own camp -> still excluded (True).
+        _make_frame(
+            _obs_at(12000, spawn_id=245, admission_id=300, pos=watch_pos, goal_kind="MoveTo"),
+            episode_id=5,
+            tick_id=6,
+            episode_reset=True,
+        ),
+        # 6: Arrives back inside own camp under HoldCamp -> graded (False) & ends walk!
+        _make_frame(
+            _obs_at(
+                16000,
+                spawn_id=245,
+                admission_id=300,
+                pos=(18.0, 20.0, 0.0),
+                goal_kind="HoldCamp",
+                camp_center=camp_pos,
+            ),
+            episode_id=6,
+            tick_id=7,
+            episode_reset=True,
+        ),
+        # 7: Later normal pull MoveTo after returning to camp -> NOT excluded (False)!
+        _make_frame(
+            _obs_at(
+                20000,
+                spawn_id=245,
+                admission_id=300,
+                pos=(18.0, 20.0, 0.0),
+                goal_kind="MoveTo",
+            ),
+            episode_id=7,
+            tick_id=8,
+            episode_reset=True,
+        ),
+    ]
+
+    assert compute_post_death_return_flags(frames) == [
+        False,
+        True,
+        True,
+        True,
+        False,
+        True,
+        False,
+        False,
+    ]
+
+
 def test_walk_back_goes_on_after_the_watching_spot_and_self_defense() -> None:
     """Waiting and fighting at the watching spot count, the second leg to camp does not."""
 
@@ -301,8 +452,14 @@ def test_preplay_grading_splits_roles_and_separates_5_vs_10_tick_windows() -> No
     helper_pred.ab_pred[5] = KICK_IDX
     helper_pred.ab_pred[15] = TAUNT_IDX
 
+    one_event_bars = PrePlayQualityBars(
+        min_target_choice_events=1,
+        min_tank_target_change_events=1,
+        min_taunt_events=1,
+        min_auto_attack_events=1,
+    )
     report = compute_preplay_grading_report(
-        [tank_ep, helper_ep], [tank_pred, helper_pred], bars=PrePlayQualityBars(min_events=1)
+        [tank_ep, helper_ep], [tank_pred, helper_pred], bars=one_event_bars
     )
 
     # Tank Taunt: missed at ±5 ticks (0/1), matched at ±10 ticks (1/1), 0 extra on tank alone.
@@ -364,56 +521,80 @@ def test_taunt_extra_bar_strict_boundary_one_in_five() -> None:
             auto_attack_extra_rate=0.0,
         )
 
+    one_event_bars = PrePlayQualityBars(
+        min_target_choice_events=1,
+        min_tank_target_change_events=1,
+        min_taunt_events=1,
+        min_auto_attack_events=1,
+    )
     at_fifth = _grade(taunt_matched=4, taunt_sup=4, taunt_pred=5)
-    res_fail = evaluate_preplay_quality_bars(at_fifth, at_fifth, PrePlayQualityBars(min_events=1))
+    res_fail = evaluate_preplay_quality_bars(at_fifth, at_fifth, one_event_bars)
     assert res_fail["taunt_1s_extra"] is False
     assert res_fail["passed_all"] is False
 
     below_fifth = _grade(taunt_matched=5, taunt_sup=5, taunt_pred=6)
-    res_pass = evaluate_preplay_quality_bars(
-        below_fifth, below_fifth, PrePlayQualityBars(min_events=1)
-    )
+    res_pass = evaluate_preplay_quality_bars(below_fifth, below_fifth, one_event_bars)
     assert res_pass["taunt_1s_extra"] is True
     assert res_pass["passed_all"] is True
 
 
 def test_bars_need_enough_events_and_hold_for_each_role() -> None:
-    """Too few events are not measurable, and helpers can't make up for a weak tank."""
+    """Per-bar minimums (30/15/20/150) mark small samples not measurable; roles hold separately."""
     from eq_agent_trainer.bc_grading import EventWindowSummary, RoleActionGrade
     from eq_agent_trainer.targeting import TargetGameplaySliceMetrics
 
-    def grade(right: int, events: int) -> RoleActionGrade:
-        share = right / events if events else None
+    def grade(
+        *,
+        choice: tuple[int, int] = (0, 0),
+        change: tuple[int, int] = (0, 0),
+        taunt: tuple[int, int] = (0, 0),
+        attack: tuple[int, int] = (0, 0),
+    ) -> RoleActionGrade:
+        c_tp, c_sup = choice
+        sw_tp, sw_sup = change
+        t_tp, t_sup = taunt
+        a_tp, a_sup = attack
         return RoleActionGrade(
             exact={},
             tol5={},
             tol10={},
             loco_changes={},
             target_gameplay=TargetGameplaySliceMetrics(),
-            target_choice_tp=right,
-            target_choice_support=events,
-            target_choice_recall=share,
-            target_change_matched=right,
-            target_change_support=events,
-            target_change_recall=share,
-            taunt_1s=EventWindowSummary(right, events, right, 0, share, 0.0 if right else None),
-            auto_attack_tp=right,
-            auto_attack_support=events,
-            auto_attack_recall=share,
+            target_choice_tp=c_tp,
+            target_choice_support=c_sup,
+            target_choice_recall=(c_tp / c_sup) if c_sup else None,
+            target_change_matched=sw_tp,
+            target_change_support=sw_sup,
+            target_change_recall=(sw_tp / sw_sup) if sw_sup else None,
+            taunt_1s=EventWindowSummary(
+                t_tp, t_sup, t_tp, 0, (t_tp / t_sup) if t_sup else None, 0.0 if t_tp else None
+            ),
+            auto_attack_tp=a_tp,
+            auto_attack_support=a_sup,
+            auto_attack_predicted=a_tp,
+            auto_attack_extra=0,
+            auto_attack_recall=(a_tp / a_sup) if a_sup else None,
+            auto_attack_extra_rate=0.0 if a_tp else None,
         )
 
-    for few in (grade(0, 0), grade(1, 1), grade(0, 9), grade(9, 9)):
-        checks = evaluate_preplay_quality_bars(few, few, helpers_grade=few)
-        assert set(checks.values()) == {None}
-    enough = grade(10, 10)
-    checks = evaluate_preplay_quality_bars(enough, enough, helpers_grade=enough)
-    assert set(checks.values()) == {True}
+    # Just below every bar's default minimum (29, 14, 19, 149) -> all not measurable!
+    below_all = grade(choice=(29, 29), change=(14, 14), taunt=(19, 19), attack=(149, 149))
+    checks_below = evaluate_preplay_quality_bars(below_all, below_all, helpers_grade=below_all)
+    assert set(checks_below.values()) == {None}
 
-    whole, tank, helpers = grade(198, 200), grade(8, 10), grade(190, 190)
+    # Exactly at every bar's default minimum (30, 15, 20, 150) -> all measurable and pass!
+    at_min = grade(choice=(30, 30), change=(15, 15), taunt=(20, 20), attack=(150, 150))
+    checks_at = evaluate_preplay_quality_bars(at_min, at_min, helpers_grade=at_min)
+    assert set(checks_at.values()) == {True}
+
+    # Strong helpers cannot mask a weak tank once tank meets the per-bar minimum.
+    whole = grade(choice=(198, 200), change=(30, 30), taunt=(25, 25), attack=(345, 350))
+    weak_tank = grade(choice=(26, 30), change=(15, 15), taunt=(25, 25), attack=(145, 150))
+    strong_helpers = grade(choice=(170, 170), change=(15, 15), taunt=(0, 0), attack=(200, 200))
     assert evaluate_preplay_quality_bars(whole, whole)["target_choice"] is True
-    checks = evaluate_preplay_quality_bars(whole, tank, helpers_grade=helpers)
-    assert checks["target_choice"] is False
-    assert checks["auto_attack"] is False
+    checks_role = evaluate_preplay_quality_bars(whole, weak_tank, helpers_grade=strong_helpers)
+    assert checks_role["target_choice"] is False
+    assert checks_role["auto_attack"] is False
 
 
 def test_one_recorded_taunt_matches_only_one_of_two_predictions() -> None:
@@ -509,16 +690,20 @@ def test_auto_attack_extra_bar_at_most_one_in_five_and_per_role() -> None:
             auto_attack_extra_rate=atk_extra / atk_pred if atk_pred else None,
         )
 
+    ten_event_bars = PrePlayQualityBars(
+        min_target_choice_events=10,
+        min_tank_target_change_events=10,
+        min_taunt_events=10,
+        min_auto_attack_events=10,
+    )
     # Exactly 1 extra in 5 switches (2/10 = 20.0%) passes (`<= 0.20`).
     at_fifth = _grade(atk_tp=8, atk_sup=8, atk_pred=10)
-    res_pass = evaluate_preplay_quality_bars(at_fifth, at_fifth, PrePlayQualityBars(min_events=10))
+    res_pass = evaluate_preplay_quality_bars(at_fifth, at_fifth, ten_event_bars)
     assert res_pass["auto_attack_extra"] is True
 
     # Above 1 in 5 switches (3/14 = 21.4%) fails (`> 0.20`).
     above_fifth = _grade(atk_tp=11, atk_sup=11, atk_pred=14)
-    res_fail = evaluate_preplay_quality_bars(
-        above_fifth, above_fifth, PrePlayQualityBars(min_events=10)
-    )
+    res_fail = evaluate_preplay_quality_bars(above_fifth, above_fifth, ten_event_bars)
     assert res_fail["auto_attack_extra"] is False
     assert res_fail["passed_all"] is False
 
@@ -526,7 +711,7 @@ def test_auto_attack_extra_bar_at_most_one_in_five_and_per_role() -> None:
     clean = _grade(atk_tp=50, atk_sup=50, atk_pred=50)
     whole = _grade(atk_tp=61, atk_sup=61, atk_pred=64)  # 3/64 = 4.7% overall
     res_role = evaluate_preplay_quality_bars(
-        whole, above_fifth, PrePlayQualityBars(min_events=10), helpers_grade=clean
+        whole, above_fifth, ten_event_bars, helpers_grade=clean
     )
     assert res_role["auto_attack_extra"] is False
 
@@ -668,7 +853,7 @@ def test_not_measurable_does_not_stop_play_and_shows_combined_not_a_clean_measur
     assert run.train is not None and run.train.preplay_grading is not None
     assert not_measurable_bars(run.heldout.preplay_grading)
     assert run.heldout.preplay_grading.bars_passed["passed_all"] is None
-    # On this tiny 8-tick run NO bar reached `min_events=10`, so `may_play` must be False!
+    # On this tiny 8-tick run NO bar reached its minimum event count, so `may_play` must be False!
     assert run.heldout.preplay_grading.may_play is False
     assert run.verdict_plus_select_not_a_clean_measure is not None
     combined_grade = run.verdict_plus_select_not_a_clean_measure.preplay_grading
@@ -732,25 +917,25 @@ def test_may_play_false_when_no_bar_measurable_and_true_when_partial_bars_pass()
     assert rep_empty.may_play is False
     assert "NO (no bar could be measured)" in format_preplay_grading_comparison(rep_empty)
 
-    # 2) Recording with 10 matched AttackOn toggles (auto_attack & auto_attack_extra pass) and
-    # zero Taunts / zero multi-target choices (other bars None) -> partial pass allows play!
+    # 2) Recording with 20 matched Taunts (meets default min_taunt_events=20) and zero
+    # multi-target choices / <150 attack toggles -> partial pass allows play and prints counts!
     frames = []
-    for t in range(20):
-        toggle_on = t % 2 == 0
+    for t in range(40):
+        do_taunt = t % 2 == 0
         obs = _make_obs(
             tick_ms=1000 + t * 100,
             role="MainTank",
             goal_kind="HoldCamp",
             nearby=(mob_a,),
             target=mob_a,
-            auto_attack_on=not toggle_on,
+            auto_attack_on=True,
         )
         frames.append(
             _make_frame(
                 obs,
                 agent_id=1,
                 tick_id=t + 1,
-                auto_attack=True if toggle_on else None,
+                ability="Taunt" if do_taunt else None,
             )
         )
     ep = prepare_episode((1, 1, 1), frames, cfg, is_group=True)
@@ -760,14 +945,19 @@ def test_may_play_false_when_no_bar_measurable_and_true_when_partial_bars_pass()
     pred.atk_valid[:] = True
     pred.ab_valid[:] = True
     pred.pos_valid[:] = True
-    pred.atk_pred[:] = ep.auto_attack
+    pred.ab_pred[:] = ep.ability
     rep_partial = compute_preplay_grading_report([ep], [pred])
-    assert rep_partial.bars_passed["auto_attack"] is True
-    assert rep_partial.bars_passed["auto_attack_extra"] is True
-    assert rep_partial.bars_passed["taunt_1s_recall"] is None
+    assert rep_partial.bars_passed["taunt_1s_recall"] is True
+    assert rep_partial.bars_passed["taunt_1s_extra"] is True
+    assert rep_partial.bars_passed["target_choice"] is None
+    assert rep_partial.bars_passed["auto_attack"] is None
     assert rep_partial.bars_passed["passed_all"] is None
     assert rep_partial.may_play is True
-    assert "does not stop play" in format_preplay_grading_comparison(rep_partial)
+    rendered = format_preplay_grading_comparison(rep_partial)
+    assert "does not stop play" in rendered
+    assert "n=20, fails at >=4 misses" in rendered
+    assert "pred=20, fails at >=4 extras" in rendered
+    assert "n=0 < 30" in rendered
 
 
 def test_grade_bc_cli_and_side_by_side_formatter(tmp_path: Path) -> None:

@@ -45,6 +45,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Sample actions stochastically instead of greedy/mean decoding.",
     )
     parser.add_argument(
+        "--temperature",
+        type=float,
+        default=1.0,
+        help="Sampling temperature when --stochastic is set (< 1 lowers randomness, default 1.0).",
+    )
+    parser.add_argument(
         "--rollout-horizon",
         type=int,
         default=512,
@@ -78,6 +84,7 @@ def main(argv: list[str] | None = None) -> None:
         config_path=args.config,
         device=args.device,
         deterministic=not args.stochastic,
+        temperature=args.temperature,
         rollout_horizon=args.rollout_horizon,
         watch=args.watch_checkpoint,
     )

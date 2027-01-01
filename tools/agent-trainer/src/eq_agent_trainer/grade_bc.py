@@ -202,7 +202,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--heldout",
         nargs="+",
         required=True,
-        help="One or more held-out verdict .eqtraj files or directories (never seen in training).",
+        help=(
+            "One or more held-out verdict .eqtraj files or directories counted together "
+            "(never seen in training; standard split uses 2 verdict recordings)."
+        ),
     )
     parser.add_argument(
         "--select",

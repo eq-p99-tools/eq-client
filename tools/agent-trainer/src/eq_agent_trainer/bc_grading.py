@@ -61,8 +61,11 @@ class PrePlayQualityBars:
     min_auto_attack_recall: float = 0.98
     # At most one extra hitting switch in five predicted switches (`FP / predicted <= 0.20`).
     max_auto_attack_extra_rate: float = 0.20
-    # A bar with fewer events than this is not measurable. One right out of one proves nothing.
-    min_events: int = 10
+    # Per-bar minimum event counts; below these a bar is reported as not measurable.
+    min_target_choice_events: int = 30
+    min_tank_target_change_events: int = 15
+    min_taunt_events: int = 20
+    min_auto_attack_events: int = 150
 
     def to_dict(self) -> dict[str, float]:
         return asdict(self)
@@ -200,12 +203,13 @@ def compute_post_death_return_flags(
 ) -> list[bool]:
     """Flag the host-driven walk back after a death, per `(agent_id, session_id)`.
 
-    The walk back has several legs. On the way the host may hold the agent at a watching spot
-    until the group has gathered, or let it defend itself (`retreat/bind.rs`, `Phase::Defend`).
-    Both are a `HoldCamp` around that spot. The policy decides there, so those ticks count, but
-    the walk goes on afterwards. It ends only inside the agent's own camp, the one of its first
-    `HoldCamp` in the recording, once it holds that again. Without a known camp any policy goal ends
-    it. Recording gaps reset the walk.
+    The walk back has several legs — including two `ZoneChanged` transitions with changing
+    `spawn_id`, `admission_id`, and `episode_id` in instanced zone copies. On the way the host
+    may hold the agent at a watching spot until the group has gathered, or let it defend itself
+    (`retreat/bind.rs`, `Phase::Defend`). Both are a `HoldCamp` around that spot. The policy
+    decides there, so those ticks count, but the walk goes on afterwards. It ends only inside
+    the agent's own camp, the one of its first `HoldCamp` in the recording, once it holds that
+    again. Without a known camp any policy goal ends it. Recording gaps reset the walk.
     """
     camps: dict[int, tuple[float, float, float]] = {}
     for frame in frames:
@@ -500,25 +504,30 @@ def evaluate_preplay_quality_bars(
     *,
     helpers_grade: RoleActionGrade | None = None,
 ) -> dict[str, bool | None]:
-    """Check all four pre-play grading bars (`None` with fewer than `bars.min_events` events)."""
+    """Check all four pre-play grading bars (`None` below each bar's minimum event count)."""
     roles = [main_tank_grade] if helpers_grade is None else [main_tank_grade, helpers_grade]
-    least = bars.min_events
 
     def choice_ok(grade: RoleActionGrade) -> bool | None:
         return _share_ok(
             grade.target_choice_recall,
             grade.target_choice_support,
             bars.min_target_choice_recall,
-            least,
+            bars.min_target_choice_events,
         )
 
     def attack_ok(grade: RoleActionGrade) -> bool | None:
         return _share_ok(
-            grade.auto_attack_recall, grade.auto_attack_support, bars.min_auto_attack_recall, least
+            grade.auto_attack_recall,
+            grade.auto_attack_support,
+            bars.min_auto_attack_recall,
+            bars.min_auto_attack_events,
         )
 
     def attack_extra_ok(grade: RoleActionGrade) -> bool | None:
-        if max(grade.auto_attack_support, grade.auto_attack_predicted) < least:
+        if (
+            max(grade.auto_attack_support, grade.auto_attack_predicted)
+            < bars.min_auto_attack_events
+        ):
             return None
         # At most one extra switch in five predicted switches (`FP / predicted <= 0.20`).
         return (
@@ -528,7 +537,7 @@ def evaluate_preplay_quality_bars(
 
     taunt = all_grade.taunt_1s
     extra_ok: bool | None = None
-    if max(taunt.support, taunt.predicted) >= least:
+    if max(taunt.support, taunt.predicted) >= bars.min_taunt_events:
         # Strictly fewer than one extra in five (`FP / predicted < 0.20`).
         extra_ok = taunt.extra_rate is None or taunt.extra_rate < bars.max_taunt_1s_extra_rate
 
@@ -538,9 +547,11 @@ def evaluate_preplay_quality_bars(
             main_tank_grade.target_change_recall,
             main_tank_grade.target_change_support,
             bars.min_tank_target_change_recall,
-            least,
+            bars.min_tank_target_change_events,
         ),
-        "taunt_1s_recall": _share_ok(taunt.recall, taunt.support, bars.min_taunt_1s_recall, least),
+        "taunt_1s_recall": _share_ok(
+            taunt.recall, taunt.support, bars.min_taunt_1s_recall, bars.min_taunt_events
+        ),
         "taunt_1s_extra": extra_ok,
         "auto_attack": _all_roles_ok(attack_ok(all_grade), *map(attack_ok, roles)),
         "auto_attack_extra": _all_roles_ok(
@@ -729,8 +740,71 @@ def format_preplay_grading_comparison(
             _row(f"{name}:loco_change:{mode}", h_s, t_s)
 
     words = {True: "passed", False: "FAILED", None: "not measurable"}
-    lines.append(f"  Bars on the held-out runs (at least {heldout.bars.min_events} events each):")
-    lines.extend(f"    {name:28s} {words[ok]}" for name, ok in heldout.bars_passed.items())
+    b = heldout.bars
+    lines.append(
+        "  Bars on the held-out runs "
+        f"(min events: choice={b.min_target_choice_events}, "
+        f"tank_change={b.min_tank_target_change_events}, "
+        f"taunt={b.min_taunt_events}, attack={b.min_auto_attack_events}):"
+    )
+
+    def _recall_fail_misses(n: int, min_recall: float) -> int:
+        return math.floor(n * (1.0 - min_recall) + 1e-12) + 1
+
+    def _extra_fail_count(pred: int, max_rate: float, *, strict: bool) -> int:
+        if strict:
+            return math.ceil(pred * max_rate - 1e-12)
+        return math.floor(pred * max_rate + 1e-12) + 1
+
+    def _bar_detail(bar_name: str, ok: bool | None) -> str:
+        if bar_name == "target_choice":
+            n = heldout.all.target_choice_support
+            if ok is None:
+                return f" (n={n} < {b.min_target_choice_events})"
+            misses = _recall_fail_misses(n, b.min_target_choice_recall)
+            return f" (n={n}, fails at >={misses} misses)"
+        if bar_name == "tank_target_change":
+            n = heldout.main_tank.target_change_support
+            if ok is None:
+                return f" (n={n} < {b.min_tank_target_change_events})"
+            return (
+                f" (n={n}, fails at "
+                f">={_recall_fail_misses(n, b.min_tank_target_change_recall)} misses)"
+            )
+        if bar_name == "taunt_1s_recall":
+            n = heldout.all.taunt_1s.support
+            if ok is None:
+                return f" (n={n} < {b.min_taunt_events})"
+            return f" (n={n}, fails at >={_recall_fail_misses(n, b.min_taunt_1s_recall)} misses)"
+        if bar_name == "taunt_1s_extra":
+            pred = heldout.all.taunt_1s.predicted
+            n_eff = max(heldout.all.taunt_1s.support, pred)
+            if ok is None:
+                return f" (n={n_eff} < {b.min_taunt_events})"
+            return (
+                f" (pred={pred}, fails at "
+                f">={_extra_fail_count(pred, b.max_taunt_1s_extra_rate, strict=True)} extras)"
+            )
+        if bar_name == "auto_attack":
+            n = heldout.all.auto_attack_support
+            if ok is None:
+                return f" (n={n} < {b.min_auto_attack_events})"
+            return f" (n={n}, fails at >={_recall_fail_misses(n, b.min_auto_attack_recall)} misses)"
+        if bar_name == "auto_attack_extra":
+            pred = heldout.all.auto_attack_predicted
+            n_eff = max(heldout.all.auto_attack_support, pred)
+            if ok is None:
+                return f" (n={n_eff} < {b.min_auto_attack_events})"
+            return (
+                f" (pred={pred}, fails at "
+                f">={_extra_fail_count(pred, b.max_auto_attack_extra_rate, strict=False)} extras)"
+            )
+        return ""
+
+    lines.extend(
+        f"    {name:28s} {words[ok]}{_bar_detail(name, ok)}"
+        for name, ok in heldout.bars_passed.items()
+    )
     unmeasurable = not_measurable_bars(heldout)
     has_failure = any(v is False for k, v in heldout.bars_passed.items() if k != "passed_all")
     if heldout.may_play:

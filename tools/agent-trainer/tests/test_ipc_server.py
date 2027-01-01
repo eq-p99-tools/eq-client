@@ -1021,3 +1021,36 @@ def test_server_warms_up_before_accepting_connections() -> None:
         assert eng_warm.step_batch(1, batch) == eng_cold.step_batch(1, batch)
 
     asyncio.run(_run())
+
+
+def test_sampling_temperature_sharpens_distribution_and_rejects_invalid() -> None:
+    """`temperature < 1` sharpens categorical sampling & log-probs; non-positive/NaN rejected."""
+    from eq_agent_trainer.ipc_server import _sample_categorical
+
+    for bad in (0.0, -0.5, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="temperature"):
+            PolicyServerEngine(TacticalPolicyNet(), device="cpu", temperature=bad)
+
+    logits = torch.tensor([[1.0, 0.2, -0.5]])
+    mask = torch.tensor([[True, True, True]])
+    # At very low temperature (0.05), softmax concentrates >99.9% on argmax index 0.
+    gen_cold = torch.Generator().manual_seed(7)
+    idx_cold, lp_cold = _sample_categorical(
+        logits.repeat(200, 1),
+        mask.repeat(200, 1),
+        deterministic=False,
+        generator=gen_cold,
+        temperature=0.05,
+    )
+    gen_unit = torch.Generator().manual_seed(7)
+    idx_unit, _ = _sample_categorical(
+        logits.repeat(200, 1),
+        mask.repeat(200, 1),
+        deterministic=False,
+        generator=gen_unit,
+        temperature=1.0,
+    )
+    assert int((idx_cold == 0).sum()) > int((idx_unit == 0).sum())
+    assert int((idx_cold == 0).sum()) >= 198
+    expected_lp0 = torch.log_softmax(logits / 0.05, dim=-1)[0, 0].item()
+    assert lp_cold[0].item() == pytest.approx(expected_lp0, abs=1e-5)

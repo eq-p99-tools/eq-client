@@ -386,3 +386,209 @@ def test_inspection_preserves_given_path_in_text_and_json_for_same_basename_runs
     # Legacy dict without `path` still formats using `file`.
     legacy = {k: v for k, v in out_json[0].items() if k != "path"}
     assert format_inspection_report(legacy).startswith("=== run.eqtraj (")
+
+
+def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Path) -> None:
+    """Counts attack, target, and movement reversals <=1000ms per slot without false positives."""
+    heur = TrajectorySource(kind="Model", model_id="bc_copy")
+    mob_a = make_actor(spawn_id=401, revision=1, distance=8.0)
+    mob_b = make_actor(spawn_id=402, revision=1, distance=10.0)
+    mob_c = make_actor(spawn_id=403, revision=1, distance=12.0)
+
+    def _frame(
+        *,
+        slot: int,
+        tick_id: int,
+        tick_ms: int,
+        obs_atk: bool,
+        cmd_atk: bool | None,
+        obs_tgt: int | None,
+        cmd_tgt: TargetAction | None,
+        loco_kind: str,
+        events: tuple[AgentEvent, ...] = (),
+    ) -> TrajectoryFrame:
+        tgt_map = {401: mob_a, 402: mob_b, 403: mob_c}
+        base = make_group_obs(tick_ms=tick_ms)
+        obs = dataclasses.replace(
+            base,
+            self_state=dataclasses.replace(base.self_state, auto_attack_on=obs_atk),
+            target=None if obs_tgt is None else tgt_map[obs_tgt],
+            nearby=(mob_a, mob_b, mob_c),
+            events=events,
+        )
+        loco = (
+            LocomotionIntent(kind="StickTarget", spawn_id=obs_tgt or 401, revision=1)
+            if loco_kind == "StickTarget"
+            else LocomotionIntent(kind=loco_kind)  # type: ignore[arg-type]
+        )
+        return TrajectoryFrame(
+            schema_version=OBS_SCHEMA_VERSION,
+            agent_id=slot,
+            session_id=8000 + slot,
+            control_epoch=1,
+            episode_id=1,
+            tick_id=tick_id,
+            episode_reset=(tick_id == 0),
+            recurrent_reset=(tick_id == 0),
+            fallback_tick=False,
+            source=heur,
+            obs=obs,
+            intent=AgentIntent(
+                locomotion=loco,
+                combat=CombatIntent(target=cmd_tgt, auto_attack=cmd_atk),
+            ),
+        )
+
+    frames: list[TrajectoryFrame] = [
+        # Slot 1:
+        # - Attack: False -> True at t=1000, True -> False at t=1400 (dt=400ms <=1000ms) => +1!
+        #   Then server drops attack without command at t=3000, policy turns on at t=3300 => 0!
+        #   Then AttackOff at t=4600 (dt=1300ms >1000ms) => 0!
+        # - Target: 401 -> 402 at t=1000, 402 -> 401 at t=1600 (dt=600ms <=1000ms) => +1!
+        #   Then 401 -> 402 at t=3000, 402 -> 403 at t=3300 (3-way progression, NOT reversed) => 0!
+        # - Movement: StickTarget -> Idle at t=1000, Idle -> StickTarget at t=1900 (900ms) => +1!
+        #   Then Idle at t=3100 (dt=1200ms >1000ms) => 0!
+        _frame(
+            slot=1,
+            tick_id=0,
+            tick_ms=900,
+            obs_atk=False,
+            cmd_atk=None,
+            obs_tgt=401,
+            cmd_tgt=None,
+            loco_kind="StickTarget",
+        ),
+        _frame(
+            slot=1,
+            tick_id=1,
+            tick_ms=1000,
+            obs_atk=False,
+            cmd_atk=True,
+            obs_tgt=401,
+            cmd_tgt=TargetAction(kind="Select", spawn_id=402, revision=1),
+            loco_kind="Idle",
+        ),
+        _frame(
+            slot=1,
+            tick_id=2,
+            tick_ms=1400,
+            obs_atk=True,
+            cmd_atk=False,
+            obs_tgt=402,
+            cmd_tgt=None,
+            loco_kind="Idle",
+        ),
+        _frame(
+            slot=1,
+            tick_id=3,
+            tick_ms=1600,
+            obs_atk=False,
+            cmd_atk=None,
+            obs_tgt=402,
+            cmd_tgt=TargetAction(kind="Select", spawn_id=401, revision=1),
+            loco_kind="Idle",
+        ),
+        _frame(
+            slot=1,
+            tick_id=4,
+            tick_ms=1900,
+            obs_atk=False,
+            cmd_atk=None,
+            obs_tgt=401,
+            cmd_tgt=None,
+            loco_kind="StickTarget",
+        ),
+        # Server auto-attack drop (no command) + 3-way target progression + >1s movement change.
+        _frame(
+            slot=1,
+            tick_id=5,
+            tick_ms=3000,
+            obs_atk=False,
+            cmd_atk=None,
+            obs_tgt=401,
+            cmd_tgt=TargetAction(kind="Select", spawn_id=402, revision=1),
+            loco_kind="StickTarget",
+        ),
+        _frame(
+            slot=1,
+            tick_id=6,
+            tick_ms=3100,
+            obs_atk=False,
+            cmd_atk=None,
+            obs_tgt=402,
+            cmd_tgt=None,
+            loco_kind="Idle",
+        ),
+        _frame(
+            slot=1,
+            tick_id=7,
+            tick_ms=3300,
+            obs_atk=False,
+            cmd_atk=True,
+            obs_tgt=402,
+            cmd_tgt=TargetAction(kind="Select", spawn_id=403, revision=1),
+            loco_kind="Idle",
+        ),
+        _frame(
+            slot=1,
+            tick_id=8,
+            tick_ms=4600,
+            obs_atk=True,
+            cmd_atk=False,
+            obs_tgt=403,
+            cmd_tgt=None,
+            loco_kind="Idle",
+        ),
+        # Slot 2: zero flickers (steady combat).
+        _frame(
+            slot=2,
+            tick_id=0,
+            tick_ms=1000,
+            obs_atk=True,
+            cmd_atk=None,
+            obs_tgt=401,
+            cmd_tgt=None,
+            loco_kind="StickTarget",
+        ),
+        _frame(
+            slot=2,
+            tick_id=1,
+            tick_ms=1100,
+            obs_atk=True,
+            cmd_atk=None,
+            obs_tgt=401,
+            cmd_tgt=None,
+            loco_kind="StickTarget",
+        ),
+    ]
+
+    rec_path = tmp_path / "flicker.eqtraj"
+    n = write_eqtraj(rec_path, _header(), frames)
+    write_recording_report(
+        rec_path,
+        RecordingReport(
+            frames=n,
+            bytes=rec_path.stat().st_size,
+            lost=0,
+            observation_revision=OBSERVATION_REVISION,
+            group_lines_spoken=True,
+        ),
+    )
+
+    rep = inspect_recording(rec_path)
+    flk = rep["flicker"]
+    assert flk["window_ms"] == 1000
+    assert flk["attack"] == 1
+    assert flk["target"] == 1
+    assert flk["movement"] == 1
+    assert flk["total"] == 3
+    by_slot = {c["slot"]: c for c in flk["by_character"]}
+    assert by_slot[1]["attack"] == 1
+    assert by_slot[1]["target"] == 1
+    assert by_slot[1]["movement"] == 1
+    assert by_slot[1]["total"] == 3
+    assert by_slot[2]["total"] == 0
+
+    rendered = format_inspection_report(rep)
+    assert "Flicker (<=1000ms): total=3 (attack=1, target=1, movement=1)" in rendered
+    assert "flicker=3(atk=1,tgt=1,mov=1," in rendered
