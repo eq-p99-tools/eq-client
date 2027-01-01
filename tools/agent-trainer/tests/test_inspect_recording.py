@@ -442,13 +442,13 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
 
     frames: list[TrajectoryFrame] = [
         # Slot 1:
-        # - Attack: False -> True at t=1000, True -> False at t=1400 (dt=400ms <=1000ms) => +1!
-        #   Then server drops attack without command at t=3000, policy turns on at t=3300 => 0!
-        #   Then AttackOff at t=4600 (dt=1300ms >1000ms) => 0!
-        # - Target: 401 -> 402 at t=1000, 402 -> 401 at t=1600 (dt=600ms <=1000ms) => +1!
-        #   Then 401 -> 402 at t=3000, 402 -> 403 at t=3300 (3-way progression, NOT reversed) => 0!
-        # - Movement: StickTarget -> Idle at t=1000, Idle -> StickTarget at t=1900 (900ms) => +1!
-        #   Then Idle at t=3100 (dt=1200ms >1000ms) => 0!
+        # - Attack on same target 401: False -> True at t=1000, True -> False at t=1400 => +1!
+        # - Movement on same target 401: StickTarget -> Idle at t=1000, Idle -> StickTarget
+        #   at t=1900 (900ms) => +1!
+        # - Target: 401 -> 402 at t=2200, 402 -> 401 at t=2800 (dt=600ms <=1000ms) => +1!
+        # - Then server drops attack without command at t=4500, policy turns on at t=4800 => 0!
+        #   Then 401 -> 402 at t=4500, 402 -> 403 at t=4800 (3-way progression) => 0!
+        #   Then AttackOff at t=6100 (dt=1300ms >1000ms) => 0!
         _frame(
             slot=1,
             tick_id=0,
@@ -466,7 +466,7 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
             obs_atk=False,
             cmd_atk=True,
             obs_tgt=401,
-            cmd_tgt=TargetAction(kind="Select", spawn_id=402, revision=1),
+            cmd_tgt=None,
             loco_kind="Idle",
         ),
         _frame(
@@ -475,23 +475,13 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
             tick_ms=1400,
             obs_atk=True,
             cmd_atk=False,
-            obs_tgt=402,
+            obs_tgt=401,
             cmd_tgt=None,
             loco_kind="Idle",
         ),
         _frame(
             slot=1,
             tick_id=3,
-            tick_ms=1600,
-            obs_atk=False,
-            cmd_atk=None,
-            obs_tgt=402,
-            cmd_tgt=TargetAction(kind="Select", spawn_id=401, revision=1),
-            loco_kind="Idle",
-        ),
-        _frame(
-            slot=1,
-            tick_id=4,
             tick_ms=1900,
             obs_atk=False,
             cmd_atk=None,
@@ -499,11 +489,31 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
             cmd_tgt=None,
             loco_kind="StickTarget",
         ),
-        # Server auto-attack drop (no command) + 3-way target progression + >1s movement change.
+        _frame(
+            slot=1,
+            tick_id=4,
+            tick_ms=3200,
+            obs_atk=False,
+            cmd_atk=None,
+            obs_tgt=401,
+            cmd_tgt=TargetAction(kind="Select", spawn_id=402, revision=1),
+            loco_kind="Idle",
+        ),
         _frame(
             slot=1,
             tick_id=5,
-            tick_ms=3000,
+            tick_ms=3800,
+            obs_atk=False,
+            cmd_atk=None,
+            obs_tgt=402,
+            cmd_tgt=TargetAction(kind="Select", spawn_id=401, revision=1),
+            loco_kind="Idle",
+        ),
+        # Server auto-attack drop (no command) + 3-way target progression + >1s movement change.
+        _frame(
+            slot=1,
+            tick_id=6,
+            tick_ms=5500,
             obs_atk=False,
             cmd_atk=None,
             obs_tgt=401,
@@ -512,8 +522,8 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
         ),
         _frame(
             slot=1,
-            tick_id=6,
-            tick_ms=3100,
+            tick_id=7,
+            tick_ms=5600,
             obs_atk=False,
             cmd_atk=None,
             obs_tgt=402,
@@ -522,8 +532,8 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
         ),
         _frame(
             slot=1,
-            tick_id=7,
-            tick_ms=3300,
+            tick_id=8,
+            tick_ms=5800,
             obs_atk=False,
             cmd_atk=True,
             obs_tgt=402,
@@ -532,8 +542,8 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
         ),
         _frame(
             slot=1,
-            tick_id=8,
-            tick_ms=4600,
+            tick_id=9,
+            tick_ms=7100,
             obs_atk=True,
             cmd_atk=False,
             obs_tgt=403,
@@ -651,14 +661,45 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
             (0, 0, 0),
         ),
         (
-            "the policy itself takes all three back",
+            "the policy switches targets cleanly (1-tick pause on Select, then re-engages)",
+            [
+                (0, 401, True, None, None, 401, True),
+                (100, 401, True, 402, False, None, True),
+                (200, 402, False, None, True, 402, True),
+                (300, 402, True, None, None, 402, True),
+            ],
+            (0, 0, 0),
+        ),
+        (
+            "a pause of two ticks after a change of target IS counted as flicker",
+            [
+                (0, 401, True, None, None, 401, True),
+                (100, 401, True, 402, False, None, True),
+                (200, 402, False, None, None, None, True),
+                (300, 402, False, None, True, 402, True),
+                (400, 402, True, None, None, 402, True),
+            ],
+            (1, 0, 1),
+        ),
+        (
+            "the policy jumps back and forth between two targets within a second",
             [
                 (0, 401, True, None, None, 401, True),
                 (100, 401, True, 402, False, None, True),
                 (200, 402, False, 401, True, 401, True),
                 (300, 401, True, None, None, 401, True),
             ],
-            (1, 1, 1),
+            (0, 1, 0),
+        ),
+        (
+            "the policy flickers attack and movement on the same target without a stun",
+            [
+                (0, 401, False, None, True, 401, True),
+                (200, 401, True, None, False, None, True),
+                (400, 401, False, None, True, 401, True),
+                (500, 401, True, None, None, 401, True),
+            ],
+            (2, 0, 1),
         ),
     ],
 )
@@ -667,7 +708,7 @@ def test_flicker_counts_only_what_the_policy_took_back(
     rows: list[tuple[int, int | None, bool, int | None, bool | None, int | None, bool]],
     expected: tuple[int, int, int],
 ) -> None:
-    """An ordinary kill, a refused command and a late answer aren't flicker."""
+    """Ordinary kills, target switches, refused commands and late answers aren't flicker."""
     mobs = {i: make_actor(spawn_id=i, revision=1, distance=8.0) for i in (401, 402)}
     frames = []
     for tick_id, (tick_ms, seen, attacking, select, attack, follow, answered) in enumerate(rows):
@@ -705,6 +746,119 @@ def test_flicker_counts_only_what_the_policy_took_back(
             )
         )
     assert _count_segment_flickers(frames) == expected, name
+
+
+def test_flicker_skips_stun_and_resets_attack_and_movement_on_clear() -> None:
+    """Stunned ticks and Clear target changes reset attack/movement; unstunned flicker counts."""
+    mob_a = make_actor(spawn_id=401, revision=1, distance=8.0)
+
+    def _f(
+        tick_id: int,
+        tick_ms: int,
+        *,
+        stunned: bool = False,
+        obs_tgt: int | None = 401,
+        obs_atk: bool = False,
+        cmd_tgt: TargetAction | None = None,
+        cmd_atk: bool | None = None,
+        stick: bool = False,
+    ) -> TrajectoryFrame:
+        base = make_group_obs(tick_ms=tick_ms)
+        return TrajectoryFrame(
+            schema_version=OBS_SCHEMA_VERSION,
+            agent_id=1,
+            session_id=8002,
+            control_epoch=1,
+            episode_id=1,
+            tick_id=tick_id,
+            episode_reset=tick_id == 0,
+            recurrent_reset=tick_id == 0,
+            fallback_tick=False,
+            source=TrajectorySource(kind="Model", model_id="bc_copy"),
+            obs=dataclasses.replace(
+                base,
+                self_state=dataclasses.replace(
+                    base.self_state,
+                    stunned=stunned,
+                    auto_attack_on=obs_atk,
+                ),
+                target=mob_a if obs_tgt == 401 else None,
+                nearby=(mob_a,),
+                events=(),
+            ),
+            intent=AgentIntent(
+                locomotion=(
+                    LocomotionIntent(kind="StickTarget", spawn_id=401, revision=1)
+                    if stick
+                    else LocomotionIntent()
+                ),
+                combat=CombatIntent(target=cmd_tgt, auto_attack=cmd_atk),
+            ),
+        )
+
+    # 1) Stunned ticks are left out; resuming immediately OR after a 1-tick pause -> (0, 0, 0).
+    stun_frames = [
+        _f(0, 0, obs_atk=False, cmd_atk=True, stick=True),
+        _f(1, 100, stunned=True, obs_atk=True, cmd_atk=False, stick=False),
+        _f(2, 200, stunned=True, obs_atk=False, stick=False),
+        _f(3, 300, stunned=False, obs_atk=False, cmd_atk=True, stick=True),
+        _f(4, 400, stunned=False, obs_atk=True, stick=True),
+    ]
+    assert _count_segment_flickers(stun_frames) == (0, 0, 0)
+
+    stun_one_tick_pause = [
+        _f(0, 0, obs_atk=False, cmd_atk=True, stick=True),
+        _f(1, 100, stunned=True, obs_atk=True, cmd_atk=False, stick=False),
+        _f(2, 200, stunned=False, obs_atk=False, cmd_atk=None, stick=False),
+        _f(3, 300, stunned=False, obs_atk=False, cmd_atk=True, stick=True),
+        _f(4, 400, stunned=False, obs_atk=True, stick=True),
+    ]
+    assert _count_segment_flickers(stun_one_tick_pause) == (0, 0, 0)
+
+    # A 2-tick pause after stun ends IS counted!
+    stun_two_tick_pause = [
+        _f(0, 0, obs_atk=True, cmd_atk=None, stick=True),
+        _f(1, 100, stunned=True, obs_atk=True, cmd_atk=False, stick=False),
+        _f(2, 200, stunned=False, obs_atk=False, cmd_atk=None, stick=False),
+        _f(3, 300, stunned=False, obs_atk=False, cmd_atk=None, stick=False),
+        _f(4, 400, stunned=False, obs_atk=False, cmd_atk=True, stick=True),
+    ]
+    assert _count_segment_flickers(stun_two_tick_pause) == (1, 0, 1)
+
+    # 2) Policy clears target (1-tick pause on attack & stick), then re-selects same target ->
+    #    target flicker counts (1), attack & movement stay uncounted 1-tick pauses (0, 0).
+    clear_frames = [
+        _f(0, 0, obs_tgt=401, obs_atk=True, stick=True),
+        _f(
+            1,
+            100,
+            obs_tgt=401,
+            obs_atk=True,
+            cmd_tgt=TargetAction(kind="Clear"),
+            cmd_atk=False,
+            stick=False,
+        ),
+        _f(
+            2,
+            200,
+            obs_tgt=None,
+            obs_atk=False,
+            cmd_tgt=TargetAction(kind="Select", spawn_id=401, revision=1),
+            cmd_atk=True,
+            stick=True,
+        ),
+        _f(3, 300, obs_tgt=401, obs_atk=True, stick=True),
+    ]
+    assert _count_segment_flickers(clear_frames) == (0, 1, 0)
+
+    # 3) Real attack flicker (on -> off -> on) on same target with no stun -> counts cleanly!
+    real_atk_frames = [
+        _f(0, 0, obs_atk=True, stick=True),
+        _f(1, 100, obs_atk=True, cmd_atk=False, stick=True),
+        _f(2, 300, obs_atk=False, cmd_atk=True, stick=True),
+        _f(3, 400, obs_atk=True, stick=True),
+    ]
+    assert _count_segment_flickers(real_atk_frames) == (1, 0, 0)
 
 
 def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_path: Path) -> None:
@@ -850,12 +1004,17 @@ def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_pat
         ),
     )
 
-    rep = inspect_recording(rec_path)
+    rep = inspect_recording(rec_path, flicker_bars=None)
     flk = rep["flicker"]
-    # No default bars are built in; verdict appears only when explicit bars are supplied.
+    # Explicit `flicker_bars=None` prints "no bar set" beside uncounted 1-tick pauses.
     assert "bars" not in flk
     assert "bars_verdict" not in flk
-    assert "Flicker bars: no bar set" in format_inspection_report(rep)
+    assert "Flicker bars: no bar set (uncounted 1-tick pauses: 0 [atk=0, mov=0])" in (
+        format_inspection_report(rep)
+    )
+    # Default `inspect_recording` uses the built-in design bars.
+    rep_default = inspect_recording(rec_path)
+    assert rep_default["flicker"]["bars_verdict"]["worst"] == "too_much"
     by_slot = {c["slot"]: c for c in flk["by_character"]}
     assert by_slot[1]["frames"] == 20
     assert by_slot[1]["playing_frames"] == 10
@@ -988,3 +1147,26 @@ def test_flicker_excludes_dead_and_walkback_time_and_evaluates_role_bars(tmp_pat
     assert unmeasured["total_cap"] is None
     rep["flicker"]["bars_verdict"] = unmeasured
     assert "Flicker bars: not measurable (nobody played)" in format_inspection_report(rep)
+
+    # Multi-run set check: built-in design bars + 2 spike runs (>20 per char/kind) => too_much!
+    from eq_agent_trainer.dataset import DEFAULT_FLICKER_QUALITY_BARS, evaluate_flicker_run_set
+
+    clean_run = _synth(4, 10, 2, 4, 10, 1)
+    spike_run_a = _synth(21, 10, 0, 2, 8, 0)
+    spike_run_b = _synth(2, 22, 0, 2, 8, 0)
+    v_one_spike = evaluate_flicker_run_set(
+        [clean_run, clean_run, spike_run_a],
+        DEFAULT_FLICKER_QUALITY_BARS,
+        run_names=["R1", "R2", "R3"],
+    )
+    assert len(v_one_spike["spike_runs"]) == 1
+    assert "single_run_spikes(1)" in v_one_spike["noticed"]
+    assert "single_run_spikes(1)" not in v_one_spike["too_much"]
+    v_two_spikes = evaluate_flicker_run_set(
+        [clean_run, spike_run_a, spike_run_b],
+        DEFAULT_FLICKER_QUALITY_BARS,
+        run_names=["R1", "R2", "R3"],
+    )
+    assert len(v_two_spikes["spike_runs"]) == 2
+    assert "single_run_spikes(2)" in v_two_spikes["too_much"]
+    assert v_two_spikes["worst"] == "too_much"

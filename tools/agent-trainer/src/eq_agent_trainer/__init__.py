@@ -69,6 +69,8 @@ from eq_agent_trainer.contract import (
     TrajectorySource,
 )
 from eq_agent_trainer.dataset import (
+    DEFAULT_FLICKER_QUALITY_BARS,
+    FLICKER_SINGLE_RUN_MAX_CHAR_KIND_COUNT,
     FLICKER_WINDOW_MS,
     RECORDING_EXCLUDE_SUFFIX,
     RECORDING_EXCLUDE_VERSION,
@@ -109,6 +111,7 @@ from eq_agent_trainer.dataset import (
     check_recording_velocity_sanity,
     drop_last_episode_per_session,
     evaluate_flicker_bars,
+    evaluate_flicker_run_set,
     file_sha256,
     format_inspection_report,
     group_episodes,
@@ -474,6 +477,8 @@ __all__ = [
     "split_prepared_episodes_by_manifest",
     "split_segments_by_time_stretch",
     "summarize_dataset_action_counts",
+    "DEFAULT_FLICKER_QUALITY_BARS",
+    "FLICKER_SINGLE_RUN_MAX_CHAR_KIND_COUNT",
     "FLICKER_WINDOW_MS",
     "FlickerBand",
     "FlickerBaselineMetric",
@@ -486,6 +491,7 @@ __all__ = [
     "RoleFlickerStats",
     "SlotFlickerStats",
     "evaluate_flicker_bars",
+    "evaluate_flicker_run_set",
     "summarize_flicker_baseline",
     "summarize_recording_flicker",
     "summarize_recording_training_value",
