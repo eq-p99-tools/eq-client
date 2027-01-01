@@ -17,8 +17,8 @@ Use these targets after `click`, `right_click` or `hover`. Each word of a target
   Inventory has no such button, as in the original, so there
   `click("world", admission, x, y)` on open ground drops it. The saved drop
   preference applies. The default asks for a separate answer, Fast submits without a question, and Never refuses.
-  If `report()` shows `cursor_queued` above zero, the click drops nothing
-  and says so in chat. Check the cursor item again after clearing the queue.
+  If `report()` shows `cursor_queued` above zero, the drop still applies only
+  to the visible item. Check `cursor_item` again when the next item appears.
 - `destroy` opens Inventory's confirmation to destroy the entire cursor item
   or stack where the session offers destruction. Answer separately.
 - `scribe`: scribe the cursor scroll.

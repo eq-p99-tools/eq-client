@@ -176,11 +176,11 @@ A bag drops with everything in it. A no-drop item, or a bag that holds one,
 stays on the cursor and says so in chat.
 Mac-era providers do not offer ground dropping.
 
-Check `cursor_queued` in `report()` before `click("drop")`. If the count is
-positive, more items are waiting behind the visible cursor item. The click
-says so in chat without opening a question or sending a drop, even with
-`/fastdrop on`. Resolve the cursor queue first, then check that the intended
-item is on the cursor and `cursor_queued` is zero before trying again.
+`cursor_queued` in `report()` counts items waiting behind the visible item.
+You can drop the visible item while others wait. The next item then appears
+on the cursor. Check `cursor_item` before another click, especially with
+`/fastdrop on`. Each item needs its own action and its own eligibility check.
+The next item appearing does not confirm that the server accepted the drop.
 
 When asked, `click("answer", "yes")` requests that exact submission once.
 `click("answer", "no")`, Escape or the 20-second timeout cancels without
