@@ -22,6 +22,7 @@ from eq_agent_trainer.contract import (
 )
 from eq_agent_trainer.dataset import (
     RecordingReport,
+    _count_segment_flickers,
     format_inspection_report,
     inspect_recording,
     main,
@@ -592,3 +593,115 @@ def test_flicker_metric_counts_reversals_within_one_second_per_slot(tmp_path: Pa
     rendered = format_inspection_report(rep)
     assert "Flicker (<=1000ms): total=3 (attack=1, target=1, movement=1)" in rendered
     assert "flicker=3(atk=1,tgt=1,mov=1," in rendered
+
+
+@pytest.mark.parametrize(
+    ("name", "rows", "expected"),
+    [
+        # Each row: tick_ms, target seen, attack seen, Select sent, attack sent, followed, answered.
+        (
+            "helps with 401, which dies, and goes back to 402",
+            [
+                (0, 402, True, None, None, 402, True),
+                (100, 402, True, 401, None, 402, True),
+                (200, 401, True, None, None, 401, True),
+                (700, None, False, 402, None, None, True),
+                (800, 402, False, None, True, 402, True),
+                (900, 402, True, None, None, 402, True),
+            ],
+            (0, 0, 0),
+        ),
+        (
+            "401 dies right after it was chosen, and nobody is left",
+            [
+                (0, None, False, None, None, None, True),
+                (100, None, False, 401, None, None, True),
+                (200, 401, False, None, True, 401, True),
+                (700, None, False, None, None, None, True),
+                (800, None, False, None, None, None, True),
+            ],
+            (0, 0, 0),
+        ),
+        (
+            "401 dies after a long fight, and 402 is next",
+            [
+                (0, 401, True, None, None, 401, True),
+                (100, None, False, None, None, None, True),
+                (200, None, False, 402, None, None, True),
+                (300, 402, False, None, True, 402, True),
+            ],
+            (0, 0, 0),
+        ),
+        (
+            "the client refuses the new target",
+            [
+                (0, 401, True, None, None, 401, True),
+                (100, 401, True, 402, None, 401, True),
+                (200, 401, True, None, None, 401, True),
+            ],
+            (0, 0, 0),
+        ),
+        (
+            "one answer comes too late",
+            [
+                (0, 401, True, None, None, 401, True),
+                (100, 401, True, None, None, None, False),
+                (200, 401, True, None, None, 401, True),
+            ],
+            (0, 0, 0),
+        ),
+        (
+            "the policy itself takes all three back",
+            [
+                (0, 401, True, None, None, 401, True),
+                (100, 401, True, 402, False, None, True),
+                (200, 402, False, 401, True, 401, True),
+                (300, 401, True, None, None, 401, True),
+            ],
+            (1, 1, 1),
+        ),
+    ],
+)
+def test_flicker_counts_only_what_the_policy_took_back(
+    name: str,
+    rows: list[tuple[int, int | None, bool, int | None, bool | None, int | None, bool]],
+    expected: tuple[int, int, int],
+) -> None:
+    """An ordinary kill, a refused command and a late answer aren't flicker."""
+    mobs = {i: make_actor(spawn_id=i, revision=1, distance=8.0) for i in (401, 402)}
+    frames = []
+    for tick_id, (tick_ms, seen, attacking, select, attack, follow, answered) in enumerate(rows):
+        base = make_group_obs(tick_ms=tick_ms)
+        frames.append(
+            TrajectoryFrame(
+                schema_version=OBS_SCHEMA_VERSION,
+                agent_id=1,
+                session_id=8001,
+                control_epoch=1,
+                episode_id=1,
+                tick_id=tick_id,
+                episode_reset=tick_id == 0,
+                recurrent_reset=tick_id == 0,
+                fallback_tick=not answered,
+                source=TrajectorySource(kind="Model", model_id="bc_copy"),
+                obs=dataclasses.replace(
+                    base,
+                    self_state=dataclasses.replace(base.self_state, auto_attack_on=attacking),
+                    target=None if seen is None else mobs[seen],
+                    nearby=tuple(mobs.values()),
+                    events=(),
+                ),
+                intent=AgentIntent(
+                    locomotion=LocomotionIntent()
+                    if follow is None
+                    else LocomotionIntent(kind="StickTarget", spawn_id=follow, revision=1),
+                    combat=CombatIntent(
+                        target=None
+                        if select is None
+                        else TargetAction(kind="Select", spawn_id=select, revision=1),
+                        auto_attack=attack,
+                    ),
+                ),
+            )
+        )
+    assert _count_segment_flickers(frames) == expected, name

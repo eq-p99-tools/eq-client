@@ -955,9 +955,32 @@ def test_may_play_false_when_no_bar_measurable_and_true_when_partial_bars_pass()
     assert rep_partial.may_play is True
     rendered = format_preplay_grading_comparison(rep_partial)
     assert "does not stop play" in rendered
-    assert "n=20, fails at >=4 misses" in rendered
+    assert "n=20, fails at >=4 misses, has 0" in rendered
     assert "pred=20, fails at >=4 extras" in rendered
     assert "n=0 < 30" in rendered
+
+    # 3) The whole run passes its choices, but the tank alone fails: the line says so.
+    whole = dataclasses.replace(
+        rep_partial.all,
+        target_choice_tp=196,
+        target_choice_support=200,
+        target_choice_recall=0.98,
+    )
+    weak_tank = dataclasses.replace(
+        rep_partial.main_tank,
+        target_choice_tp=26,
+        target_choice_support=30,
+        target_choice_recall=26 / 30,
+    )
+    checks = evaluate_preplay_quality_bars(whole, weak_tank, helpers_grade=rep_partial.helpers)
+    assert checks["target_choice"] is False
+    rendered = format_preplay_grading_comparison(
+        dataclasses.replace(rep_partial, all=whole, main_tank=weak_tank, bars_passed=checks)
+    )
+    assert (
+        "FAILED (n=200, fails at >=21 misses, has 4; tank: n=30, fails at >=4 misses, has 4; "
+        "helpers: n=0 < 30)"
+    ) in rendered
 
 
 def test_grade_bc_cli_and_side_by_side_formatter(tmp_path: Path) -> None:
@@ -1046,6 +1069,9 @@ def test_grade_bc_cli_and_side_by_side_formatter(tmp_path: Path) -> None:
     config.write_text(json.dumps({"dataset_files": [entry]}), encoding="utf-8")
     with pytest.raises(ValueError, match="part of the training"):
         grade_checkpoint_on_recordings(ckpt_path, [renamed])
+    # The second verdict run is checked as well.
+    with pytest.raises(ValueError, match="part of the training"):
+        grade_checkpoint_on_recordings(ckpt_path, [heldout_path, renamed])
 
     table = format_preplay_grading_comparison(heldout_m.preplay_grading, train_m.preplay_grading)
     assert "main_tank:taunt_tol5 (0.5s)" in table

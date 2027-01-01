@@ -64,6 +64,7 @@ _LOW_HP_PCT_THRESHOLD = 40
 _RETREAT_STOP_RADIUS = 3.0
 # Default window for counting an action change taken back within one second.
 FLICKER_WINDOW_MS = 1_000
+_UNKNOWN: Any = object()
 
 
 class InvalidRecordingGaps(ValueError):
@@ -2107,6 +2108,37 @@ class RecordingFlickerSummary:
         }
 
 
+@dataclass(slots=True)
+class _Changes:
+    """One kind of choice: its state, the policy's last change of it, and the changes undone."""
+
+    window_ms: int
+    state: Any = _UNKNOWN
+    last: tuple[Any, int] | None = None
+    undone: int = 0
+
+    def forget(self) -> None:
+        self.state, self.last = _UNKNOWN, None
+
+    def follow(self, seen: Any) -> None:
+        """Take over what the game shows. A difference here wasn't the policy's change."""
+        if seen != self.state:
+            self.state, self.last = seen, None
+
+    def choose(self, new: Any, tick_ms: int) -> None:
+        """Take the policy's choice, and count it when it undoes its own last change in time."""
+        if self.state is _UNKNOWN:
+            self.state = new
+        elif new != self.state:
+            if (
+                self.last is not None
+                and new == self.last[0]
+                and 0 < tick_ms - self.last[1] <= self.window_ms
+            ):
+                self.undone += 1
+            self.last, self.state = (self.state, tick_ms), new
+
+
 def _count_segment_flickers(
     frames: Sequence[TrajectoryFrame],
     *,
@@ -2114,102 +2146,58 @@ def _count_segment_flickers(
 ) -> tuple[int, int, int]:
     """Count attack, target, and movement changes taken back within `window_ms` in one segment.
 
-    A change `old -> new` (`new != old`) at `t_change` is counted as a flicker when the very next
-    change returns to `old` at `t_revert` with `0 < t_revert - t_change <= window_ms`.
-    State resets on `SelfDied` / `SelfRespawned` / `ZoneChanged` or non-positive time jumps.
+    Only the policy's own changes count: `old -> new`, and its very next change goes back to `old`
+    within `window_ms`. A tick's observation already shows what the tick before sent, so a target or
+    attack state that differs was ended by the game (the target died) or its command was refused.
+    Losing the target also starts movement afresh: stopping at a corpse and following the next
+    opponent is an ordinary kill. Ticks without an answer in time (`fallback_tick`) hold no choice
+    of movement. Everything starts afresh on `SelfDied` / `SelfRespawned` / `ZoneChanged` or a jump
+    in time.
     """
-    if not frames:
-        return 0, 0, 0
-
-    atk_flickers = 0
-    tgt_flickers = 0
-    mov_flickers = 0
-
-    # Track `(current_state, last_change: (prev_state, change_tick_ms) | None)`.
-    atk_state: bool | None = None
-    atk_last: tuple[bool, int] | None = None
-    tgt_state: int | None = None
-    tgt_initialized = False
-    tgt_last: tuple[int | None, int] | None = None
-    mov_state: str | None = None
-    mov_last: tuple[str, int] | None = None
+    attack, target, movement = (_Changes(window_ms) for _ in range(3))
     prev_tick_ms: int | None = None
+    prev_target: int | None = None
+    prev_ask: str | None = None
+    assisting = False
 
     for frame in frames:
-        tick_ms = int(frame.obs.tick_ms)
-        has_jump = any(ev.kind in _JUMP_EVENT_KINDS for ev in frame.obs.events)
-        if has_jump or (
+        obs, combat = frame.obs, frame.intent.combat
+        tick_ms = int(obs.tick_ms)
+        if any(ev.kind in _JUMP_EVENT_KINDS for ev in obs.events) or (
             prev_tick_ms is not None
             and (tick_ms < prev_tick_ms or tick_ms - prev_tick_ms > _MAX_CONTIGUOUS_TICK_MS)
         ):
-            atk_state = None
-            atk_last = None
-            tgt_state = None
-            tgt_initialized = False
-            tgt_last = None
-            mov_state = None
-            mov_last = None
+            for changes in (attack, target, movement):
+                changes.forget()
+            prev_target, prev_ask, assisting = None, None, False
         prev_tick_ms = tick_ms
 
-        # 1. Attack on/off flicker (policy commands only; server drops on mob death reset state).
-        obs_atk = bool(frame.obs.self_state.auto_attack_on)
-        cmd_atk = frame.intent.combat.auto_attack
-        if atk_state is None:
-            atk_state = obs_atk
-        if cmd_atk is not None:
-            next_atk = bool(cmd_atk)
-            if next_atk != atk_state:
-                if (
-                    atk_last is not None
-                    and next_atk == atk_last[0]
-                    and 0 < tick_ms - atk_last[1] <= window_ms
-                ):
-                    atk_flickers += 1
-                atk_last = (atk_state, tick_ms)
-                atk_state = next_atk
-        elif obs_atk != atk_state:
-            # Server changed auto-attack without a command (e.g. target died); do not count.
-            atk_state = obs_atk
-            atk_last = None
+        seen = None if obs.target is None else int(obs.target.spawn_id)
+        if seen is None and prev_target is not None and prev_ask != "Clear":
+            movement.forget()
+        if assisting and seen is not None and seen != target.state:
+            # The server's answer to the policy's assist, which takes longer than a tick.
+            target.choose(seen, tick_ms)
+            assisting = False
+        target.follow(seen)
+        attack.follow(bool(obs.self_state.auto_attack_on))
 
-        # 2. Target flicker (`A -> B -> A` within `window_ms`).
-        obs_tgt = None if frame.obs.target is None else int(frame.obs.target.spawn_id)
-        cmd_tgt = frame.intent.combat.target
-        if cmd_tgt is not None and cmd_tgt.kind == "Select" and cmd_tgt.spawn_id is not None:
-            next_tgt: int | None = int(cmd_tgt.spawn_id)
-        elif cmd_tgt is not None and cmd_tgt.kind == "Clear":
-            next_tgt = None
-        else:
-            next_tgt = obs_tgt
+        ask = combat.target
+        if ask is not None and ask.kind == "Select" and ask.spawn_id is not None:
+            target.choose(int(ask.spawn_id), tick_ms)
+            assisting = False
+        elif ask is not None and ask.kind == "Clear":
+            target.choose(None, tick_ms)
+            assisting = False
+        elif ask is not None and ask.kind == "Assist":
+            assisting = True
+        if combat.auto_attack is not None:
+            attack.choose(bool(combat.auto_attack), tick_ms)
+        if not frame.fallback_tick:
+            movement.choose(str(frame.intent.locomotion.kind), tick_ms)
+        prev_target, prev_ask = seen, None if ask is None else ask.kind
 
-        if not tgt_initialized:
-            tgt_state = next_tgt
-            tgt_initialized = True
-        elif next_tgt != tgt_state:
-            if (
-                tgt_last is not None
-                and next_tgt == tgt_last[0]
-                and 0 < tick_ms - tgt_last[1] <= window_ms
-            ):
-                tgt_flickers += 1
-            tgt_last = (tgt_state, tick_ms)
-            tgt_state = next_tgt
-
-        # 3. Movement mode flicker (`M1 -> M2 -> M1` within `window_ms`).
-        next_mov = str(frame.intent.locomotion.kind)
-        if mov_state is None:
-            mov_state = next_mov
-        elif next_mov != mov_state:
-            if (
-                mov_last is not None
-                and next_mov == mov_last[0]
-                and 0 < tick_ms - mov_last[1] <= window_ms
-            ):
-                mov_flickers += 1
-            mov_last = (mov_state, tick_ms)
-            mov_state = next_mov
-
-    return atk_flickers, tgt_flickers, mov_flickers
+    return attack.undone, target.undone, movement.undone
 
 
 def summarize_recording_flicker(

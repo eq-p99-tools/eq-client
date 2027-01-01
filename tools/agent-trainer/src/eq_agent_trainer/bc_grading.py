@@ -15,7 +15,7 @@ Complements `train_bc.py` and `targeting.py` with the pre-play gating views:
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -748,63 +748,72 @@ def format_preplay_grading_comparison(
         f"taunt={b.min_taunt_events}, attack={b.min_auto_attack_events}):"
     )
 
-    def _recall_fail_misses(n: int, min_recall: float) -> int:
-        return math.floor(n * (1.0 - min_recall) + 1e-12) + 1
+    def _recall(grade_events: int, right: int, share: float, least: int) -> str:
+        if grade_events < least:
+            return f"n={grade_events} < {least}"
+        fails = math.floor(grade_events * (1.0 - share) + 1e-12) + 1
+        return f"n={grade_events}, fails at >={fails} misses, has {grade_events - right}"
 
-    def _extra_fail_count(pred: int, max_rate: float, *, strict: bool) -> int:
-        if strict:
-            return math.ceil(pred * max_rate - 1e-12)
-        return math.floor(pred * max_rate + 1e-12) + 1
+    def _extra(events: int, pred: int, extra: int, fails: int, least: int) -> str:
+        if max(events, pred) < least:
+            return f"n={max(events, pred)} < {least}"
+        return f"pred={pred}, fails at >={fails} extras, has {extra}"
 
-    def _bar_detail(bar_name: str, ok: bool | None) -> str:
-        if bar_name == "target_choice":
-            n = heldout.all.target_choice_support
-            if ok is None:
-                return f" (n={n} < {b.min_target_choice_events})"
-            misses = _recall_fail_misses(n, b.min_target_choice_recall)
-            return f" (n={n}, fails at >={misses} misses)"
-        if bar_name == "tank_target_change":
-            n = heldout.main_tank.target_change_support
-            if ok is None:
-                return f" (n={n} < {b.min_tank_target_change_events})"
-            return (
-                f" (n={n}, fails at "
-                f">={_recall_fail_misses(n, b.min_tank_target_change_recall)} misses)"
-            )
-        if bar_name == "taunt_1s_recall":
-            n = heldout.all.taunt_1s.support
-            if ok is None:
-                return f" (n={n} < {b.min_taunt_events})"
-            return f" (n={n}, fails at >={_recall_fail_misses(n, b.min_taunt_1s_recall)} misses)"
-        if bar_name == "taunt_1s_extra":
-            pred = heldout.all.taunt_1s.predicted
-            n_eff = max(heldout.all.taunt_1s.support, pred)
-            if ok is None:
-                return f" (n={n_eff} < {b.min_taunt_events})"
-            return (
-                f" (pred={pred}, fails at "
-                f">={_extra_fail_count(pred, b.max_taunt_1s_extra_rate, strict=True)} extras)"
-            )
-        if bar_name == "auto_attack":
-            n = heldout.all.auto_attack_support
-            if ok is None:
-                return f" (n={n} < {b.min_auto_attack_events})"
-            return f" (n={n}, fails at >={_recall_fail_misses(n, b.min_auto_attack_recall)} misses)"
-        if bar_name == "auto_attack_extra":
-            pred = heldout.all.auto_attack_predicted
-            n_eff = max(heldout.all.auto_attack_support, pred)
-            if ok is None:
-                return f" (n={n_eff} < {b.min_auto_attack_events})"
-            return (
-                f" (pred={pred}, fails at "
-                f">={_extra_fail_count(pred, b.max_auto_attack_extra_rate, strict=False)} extras)"
-            )
-        return ""
+    def _choice(g: RoleActionGrade) -> str:
+        return _recall(
+            g.target_choice_support,
+            g.target_choice_tp,
+            b.min_target_choice_recall,
+            b.min_target_choice_events,
+        )
 
-    lines.extend(
-        f"    {name:28s} {words[ok]}{_bar_detail(name, ok)}"
-        for name, ok in heldout.bars_passed.items()
-    )
+    def _attack(g: RoleActionGrade) -> str:
+        return _recall(
+            g.auto_attack_support,
+            g.auto_attack_tp,
+            b.min_auto_attack_recall,
+            b.min_auto_attack_events,
+        )
+
+    def _attack_extra(g: RoleActionGrade) -> str:
+        pred = g.auto_attack_predicted
+        fails = math.floor(pred * b.max_auto_attack_extra_rate + 1e-12) + 1
+        return _extra(
+            g.auto_attack_support, pred, g.auto_attack_extra, fails, b.min_auto_attack_events
+        )
+
+    def _per_role(detail: Callable[[RoleActionGrade], str]) -> str:
+        # These bars have to hold for each role too, so either role can be what failed.
+        return (
+            f"{detail(heldout.all)}; tank: {detail(heldout.main_tank)}; "
+            f"helpers: {detail(heldout.helpers)}"
+        )
+
+    tank, taunt = heldout.main_tank, heldout.all.taunt_1s
+    details = {
+        "target_choice": _per_role(_choice),
+        "tank_target_change": _recall(
+            tank.target_change_support,
+            tank.target_change_matched,
+            b.min_tank_target_change_recall,
+            b.min_tank_target_change_events,
+        ),
+        "taunt_1s_recall": _recall(
+            taunt.support, taunt.matched, b.min_taunt_1s_recall, b.min_taunt_events
+        ),
+        "taunt_1s_extra": _extra(
+            taunt.support,
+            taunt.predicted,
+            taunt.extra,
+            math.ceil(taunt.predicted * b.max_taunt_1s_extra_rate - 1e-12),
+            b.min_taunt_events,
+        ),
+        "auto_attack": _per_role(_attack),
+        "auto_attack_extra": _per_role(_attack_extra),
+    }
+    for name, ok in heldout.bars_passed.items():
+        detail = f" ({details[name]})" if name in details else ""
+        lines.append(f"    {name:28s} {words[ok]}{detail}")
     unmeasurable = not_measurable_bars(heldout)
     has_failure = any(v is False for k, v in heldout.bars_passed.items() if k != "passed_all")
     if heldout.may_play:

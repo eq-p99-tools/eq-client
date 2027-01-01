@@ -78,7 +78,10 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    args = build_arg_parser().parse_args(argv)
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    if args.temperature != 1.0 and not args.stochastic:
+        parser.error("--temperature != 1.0 requires --stochastic; the best guess has no sampling")
     engine = load_engine_from_checkpoint(
         args.checkpoint,
         config_path=args.config,

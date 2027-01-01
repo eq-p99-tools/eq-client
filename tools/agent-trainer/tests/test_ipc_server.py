@@ -1054,3 +1054,15 @@ def test_sampling_temperature_sharpens_distribution_and_rejects_invalid() -> Non
     assert int((idx_cold == 0).sum()) >= 198
     expected_lp0 = torch.log_softmax(logits / 0.05, dim=-1)[0, 0].item()
     assert lp_cold[0].item() == pytest.approx(expected_lp0, abs=1e-5)
+
+
+def test_serve_refuses_a_temperature_that_would_do_nothing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Without `--stochastic` nothing is sampled, so a temperature would be ignored silently."""
+    from eq_agent_trainer import serve
+
+    with pytest.raises(SystemExit) as refused:
+        serve.main(["--checkpoint", "unused", "--temperature", "0.5"])
+    assert refused.value.code == 2
+    assert "requires --stochastic" in capsys.readouterr().err
