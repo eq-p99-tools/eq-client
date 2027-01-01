@@ -378,6 +378,10 @@ impl Host {
                 }
                 _ => return,
             },
+            ClientEvent::Diagnostic(line) if line.starts_with("Rest position mismatch: host=") => {
+                eprintln!("slot {} {line}", self.slot);
+                return;
+            }
             ClientEvent::MovementPacketSnapshot { .. }
             | ClientEvent::Diagnostic(_)
             | ClientEvent::Gap(_)

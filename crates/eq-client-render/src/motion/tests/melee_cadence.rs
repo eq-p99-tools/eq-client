@@ -40,6 +40,7 @@ fn ten_seconds(assisted: bool, delays: &[u64]) -> Measurement {
     use crate::motion::latency_tests;
     use eq_network_game::movement::{MotionSession, TITANIUM_FLAGS, UpdateGate};
     let (mut app, requests, news) = latency_tests::timing_app();
+    let requests = Requests(requests);
     app.insert_resource(world(100.))
         // timing_app's small floor ends at20 units; this matched ten-second
         // ordinary-run row needs continuous ground for about299 units.
@@ -271,6 +272,10 @@ fn melee_walk_selection_cannot_exceed_the_ordinary_run_grant() {
         .world_mut()
         .spawn((Interaction::None, crate::skinned::AttackButton))
         .id();
+    // The fixture's queue holds two commands. Take the rest report out, so the
+    // click's attack and the first step both fit.
+    app.update();
+    assert_eq!(moves(&requests), Vec::new());
     crate::clicks::testing::click(&mut app, attack);
     let request = moves(&requests).pop().unwrap();
     assert!(

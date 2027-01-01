@@ -5625,7 +5625,20 @@ fn the_left_button_while_looking_around_runs_the_way_the_camera_faces() {
         });
         bench.update();
         let sent = receiver.try_recv().ok();
-        assert_eq!(sent.is_some(), moves, "looking {looking}, left {left}");
+        assert_eq!(
+            matches!(sent, Some(ClientCommand::Step(_))),
+            moves,
+            "looking {looking}, left {left}"
+        );
+        if !moves {
+            assert!(matches!(
+                sent,
+                None | Some(ClientCommand::Motion(Stamped {
+                    command: MotionCommand::AtRest { .. },
+                    ..
+                }))
+            ));
+        }
         if let Some(ClientCommand::Step(Stamped {
             command: StepCommand::Move(request),
             ..
@@ -6728,7 +6741,13 @@ fn the_session_hears_the_bodys_climb_at_each_admission_and_change() {
     assert_eq!(heard(&receiver), climb(3.0, 6.0));
     // Once is enough while the body stays the same.
     bench.update();
-    assert!(receiver.try_recv().is_err());
+    assert!(receiver.try_iter().all(|command| matches!(
+        command,
+        ClientCommand::Motion(Stamped {
+            command: MotionCommand::AtRest { .. },
+            ..
+        })
+    )));
     // A body that changes size climbs its own reach.
     let body = &mut bench.body;
     (body.feet_offset, body.size) = (1.875, 3.0);
@@ -6737,12 +6756,30 @@ fn the_session_hears_the_bodys_climb_at_each_admission_and_change() {
 }
 
 #[test]
-fn a_player_on_the_floor_with_no_key_held_sends_nothing() {
+fn a_player_on_the_floor_with_no_key_held_reports_only_rest_at_the_sample_interval() {
     let (mut bench, receiver) = walker();
     bench.keys.reset_all();
     bench.controls.vertical.airborne = Some(AirborneController::default());
-    bench.update();
-    assert!(receiver.try_recv().is_err());
+    let at = bench.online.world().player().unwrap().position;
+    let start = bench.now + Duration::from_secs(1);
+    for ms in 0..=100 {
+        let now = start + Duration::from_millis(ms);
+        bench.controls.test.now = Some(now);
+        bench.stamp_at(now);
+        bench.update();
+        if ms % 50 == 0 {
+            let ClientCommand::Motion(Stamped {
+                stamp,
+                command: MotionCommand::AtRest { position },
+            }) = receiver.try_recv().unwrap()
+            else {
+                panic!("expected rest")
+            };
+            assert_eq!(stamp.created, now);
+            assert_eq!(position, at);
+        }
+        assert!(receiver.try_recv().is_err());
+    }
 }
 
 #[test]
