@@ -343,6 +343,7 @@ impl Pull {
                     host.slot,
                     "pull_wait",
                     pulling.then(|| Wait::new("retreat")),
+                    now,
                 );
                 host.consider_split(false, false, now);
                 track.withdraw(
@@ -513,7 +514,7 @@ impl Track {
             self.depart(plan, host, now)
         };
         self.wait
-            .report(host.slot, "pull_wait", result.as_ref().err().copied());
+            .report(host.slot, "pull_wait", result.as_ref().err().copied(), now);
         result.ok()
     }
 
@@ -605,7 +606,7 @@ impl Track {
         if matches!(self.walk, Walk::Waiting) {
             return self.try_depart(plan, host, now, wait);
         }
-        self.wait.report(host.slot, "pull_wait", wait);
+        self.wait.report(host.slot, "pull_wait", wait, now);
         match &mut self.walk {
             Walk::Out { target, .. } | Walk::Tag { target, .. } => {
                 let target = *target;

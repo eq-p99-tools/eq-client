@@ -43,6 +43,9 @@ impl Patient {
     }
 }
 
+/// How long a spell refused for lack of mana rests without more mana.
+const SHORT_AGAIN: Duration = Duration::from_secs(30);
+
 #[derive(Default)]
 pub(super) struct Healer {
     limits: Vec<u8>,
@@ -50,8 +53,9 @@ pub(super) struct Healer {
     blind: BTreeMap<Key, Instant>,
     buffed: BTreeMap<Key, (u32, Instant)>,
     pub(super) retry: BTreeMap<u16, Instant>,
-    /// Mana at the last server refusal, by spell across all gems and patients.
-    short: BTreeMap<u32, u32>,
+    /// Mana and time of the last server refusal, by spell across all gems
+    /// and patients.
+    short: BTreeMap<u32, (u32, Instant)>,
     next: Option<Instant>,
     up: Option<Instant>,
 }
@@ -85,7 +89,7 @@ impl Healer {
         use eq_client_core::combat::{DamageOutcome, SPELL_DAMAGE_KIND};
 
         if let Some(mana) = world.vitals().mana {
-            self.short.retain(|_, refused| mana <= *refused);
+            self.short.retain(|_, (refused, _)| mana <= *refused);
         }
 
         // A landing can precede the first slot report. Once the cleric
@@ -169,10 +173,10 @@ impl Healer {
         }
     }
 
-    pub(super) fn insufficient_mana(&mut self, spell: u32, mana: u32) {
+    pub(super) fn insufficient_mana(&mut self, spell: u32, mana: u32, now: Instant) {
         // A local High Keep run showed repeated refusals even though the
         // file cost fit. Do not keep standing up to try the same spell.
-        self.short.insert(spell, mana);
+        self.short.insert(spell, (mana, now));
         self.up = None;
     }
 
@@ -221,10 +225,14 @@ fn suitable(data: &Definition, care: Care) -> bool {
 }
 
 impl Host {
-    pub(super) fn waiting_for_mana(&self, spell: u32) -> bool {
-        self.healer
-            .as_ref()
-            .is_some_and(|h| h.short.contains_key(&spell))
+    /// Mana at its maximum, or standing where only sitting restores it,
+    /// cannot rise above the refused value. Ask the server again in time.
+    pub(super) fn waiting_for_mana(&self, spell: u32, now: Instant) -> bool {
+        self.healer.as_ref().is_some_and(|h| {
+            h.short
+                .get(&spell)
+                .is_some_and(|&(_, at)| now.saturating_duration_since(at) < SHORT_AGAIN)
+        })
     }
 
     pub(crate) fn configure_healer(&mut self, limits: Vec<u8>, tank_player: Option<String>) {
@@ -298,7 +306,7 @@ impl Host {
                 let spell = (*id)?;
                 let slot = u8::try_from(slot).ok()?;
                 let data = self.learned(spell, care)?;
-                if self.waiting_for_mana(spell)
+                if self.waiting_for_mana(spell, now)
                     || data.mana? > available
                     || patient.distance > data.range?
                     || !self
@@ -381,13 +389,23 @@ impl Host {
     }
 
     pub(super) fn preparing_buffs(&self, now: Instant) -> bool {
-        let (Some(reserve), Some((_, _, cost))) = (self.heal_reserve(), self.missing_buff(now))
+        let (Some(reserve), Some((_, slot, cost))) = (self.heal_reserve(), self.missing_buff(now))
         else {
             return false;
         };
-        // Full, and still too little: waiting would never end.
-        self.mana.percent != Some(100)
-            || self
+        // Rest ends here. Mana may never rise further while standing, so
+        // waiting for the rest would never end.
+        if self
+            .mana
+            .percent
+            .is_none_or(|p| p < self.options.rest_until())
+        {
+            return true;
+        }
+        let refused = self.world.gems()[usize::from(slot)]
+            .is_some_and(|spell| self.waiting_for_mana(spell, now));
+        !refused
+            && self
                 .world
                 .vitals()
                 .mana

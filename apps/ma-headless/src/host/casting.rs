@@ -298,7 +298,7 @@ impl Host {
             if result == ResultOfCast::NoMana
                 && let Some(mana) = self.world.vitals().mana
             {
-                healer.insufficient_mana(attempt.spell, mana);
+                healer.insufficient_mana(attempt.spell, mana, now);
             }
         }
         let key = (attempt.target, attempt.revision.unwrap_or_default());

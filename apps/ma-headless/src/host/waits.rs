@@ -2,6 +2,7 @@
 use super::{Host, Instant, Phase};
 use eq_client_agent::GoalDirective;
 use eq_client_core::PostureState;
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Wait {
@@ -27,20 +28,40 @@ impl Wait {
     }
 }
 
+/// Two creatures can take turns as the nearest on every step.
+const LINE_SPACING: Duration = Duration::from_secs(1);
+
 #[derive(Default)]
-pub(crate) struct WaitLog(Option<Wait>);
+pub(crate) struct WaitLog {
+    state: Option<Wait>,
+    shown: Option<Wait>,
+    last: Option<Instant>,
+}
 
 impl WaitLog {
     #[cfg(test)]
     pub(crate) fn current(&self) -> Option<Wait> {
-        self.0
+        self.state
     }
 
-    pub(crate) fn report(&mut self, slot: u32, action: &str, next: Option<Wait>) -> bool {
-        if next == self.0 {
+    /// A change that comes too soon is shown later if it still holds.
+    pub(crate) fn report(
+        &mut self,
+        slot: u32,
+        action: &str,
+        next: Option<Wait>,
+        now: Instant,
+    ) -> bool {
+        self.state = next;
+        if self.state == self.shown
+            || self
+                .last
+                .is_some_and(|at| now.saturating_duration_since(at) < LINE_SPACING)
+        {
             return false;
         }
-        self.0 = next;
+        self.shown = next;
+        self.last = Some(now);
         let Wait {
             reason,
             spawn,
@@ -68,7 +89,9 @@ impl Host {
 
     pub(crate) fn log_rest(&mut self, now: Instant) {
         let next = self.called_low().then(|| self.rest_state(now));
-        self.signals.rest_log.report(self.slot, "mana_rest", next);
+        self.signals
+            .rest_log
+            .report(self.slot, "mana_rest", next, now);
     }
 
     fn rest_state(&self, now: Instant) -> Wait {
@@ -198,13 +221,36 @@ mod tests {
     #[test]
     fn only_changes_in_cause_or_actor_emit_a_line_and_clearing_rearms_it() {
         let mut log = WaitLog::default();
+        let mut now = Instant::now();
+        let mut report = |next| {
+            now += LINE_SPACING;
+            log.report(1, "pull_wait", next, now)
+        };
         let threat = Some(Wait::actor("threat", 17));
-        assert!(!log.report(1, "pull_wait", None));
-        assert!(log.report(1, "pull_wait", threat));
-        assert!(!log.report(1, "pull_wait", threat));
-        assert!(log.report(1, "pull_wait", Some(Wait::actor("threat", 18))));
-        assert!(log.report(1, "pull_wait", Some(Wait::new("none_seen"))));
-        assert!(log.report(1, "pull_wait", None));
-        assert!(log.report(1, "pull_wait", threat));
+        assert!(!report(None));
+        assert!(report(threat));
+        assert!(!report(threat));
+        assert!(report(Some(Wait::actor("threat", 18))));
+        assert!(report(Some(Wait::new("none_seen"))));
+        assert!(report(None));
+        assert!(report(threat));
+    }
+
+    #[test]
+    fn a_reason_that_flips_on_every_step_gives_one_line_a_second_and_the_last_one_counts() {
+        let mut log = WaitLog::default();
+        let start = Instant::now();
+        let step = Duration::from_millis(50);
+        let lines = (0..1201u16)
+            .filter(|&i| {
+                let nearest = Some(Wait::actor("outside_plan", i % 2));
+                log.report(1, "pull_wait", nearest, start + step * u32::from(i))
+            })
+            .count();
+        assert!(lines <= 61, "{lines} lines in a minute");
+        let end = start + step * 1201;
+        assert!(!log.report(1, "pull_wait", None, end));
+        assert!(log.report(1, "pull_wait", None, end + LINE_SPACING));
+        assert!(!log.report(1, "pull_wait", None, end + LINE_SPACING * 2));
     }
 }

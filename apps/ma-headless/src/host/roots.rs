@@ -231,7 +231,7 @@ impl Host {
             let slot = u8::try_from(i).ok()?;
             let data = self.motion.spells.definition(spell)?;
             (root(data)
-                && !self.waiting_for_mana(spell)
+                && !self.waiting_for_mana(spell, now)
                 && data.class_levels[1]? <= me.level
                 && data.mana? <= spend
                 && gap <= data.range?

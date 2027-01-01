@@ -729,12 +729,15 @@ window.
 If the server refuses a spell for lack of mana, the cleric waits until
 its mana rises above the value at refusal before trying that spell on
 anyone. It can sit in the meantime or use a different affordable spell.
+Mana that is full, or that only rises while seated, may never pass that
+value, so the spell is tried again after 30 seconds in any case.
 
 In the run log, `pull_wait` shows what holds the next pull or which
 part of the walk is in progress. After a caster calls low mana,
 `mana_rest` shows whether it is sitting or what keeps it up. Each
 slot logs a line when the reason or member changes and `clear` when
-the wait ends. `spawn` is a local spawn number and `roster` is a
+the wait ends, at most one line per second of each kind. A reason that
+lasts less than that can go unlogged. `spawn` is a local spawn number and `roster` is a
 one-based group position. Zero means the field does not apply or the
 identity is unavailable. These lines continue after recording stops.
 
