@@ -3155,9 +3155,9 @@ fn phases(reads: &InputReads, writes: &mut InputWrites) {
 
 /// Report the body's own state, independently of which owner last moved it.
 /// Neither a full queue nor a worker refusal consumes a pending stop.
-fn observe_rest(reads: &InputReads, writes: &mut InputWrites, ready: &ready::Ready) {
+fn observe_rest(reads: &InputReads, writes: &mut InputWrites, settled: &ready::Ready) {
     let controls = &mut *writes.controls;
-    let now = ready.now;
+    let now = settled.now;
     let too_soon =
         |at| now.saturating_duration_since(at) < eq_client_core::movement::MIN_SAMPLE_INTERVAL;
     if controls.sample.last_rest.is_some_and(too_soon)
@@ -3175,7 +3175,7 @@ fn observe_rest(reads: &InputReads, writes: &mut InputWrites, ready: &ready::Rea
         || controls.steering.is_some_and(Steering::active)
         || writes.applied.forward != 0.
         || writes.applied.strafe != 0.
-        || ready.swimming
+        || settled.swimming
         || controls.water.floor_swim.pending()
         || controls.carrier.riding.is_some()
         || controls.carrier.boat.is_some()
@@ -3190,7 +3190,7 @@ fn observe_rest(reads: &InputReads, writes: &mut InputWrites, ready: &ready::Rea
         || controls.turn.turn_held.is_some()
         || controls.turn.mouse_turn != 0.
         || controls.turn.released_turn != 0.
-        || ready.mouse_aim.is_some_and(|turn| turn != 0.)
+        || settled.mouse_aim.is_some_and(|turn| turn != 0.)
         || writes.sent_facing.is_some()
     {
         return;

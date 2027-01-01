@@ -212,13 +212,10 @@ impl Play {
             ClientCommand::Motion(Stamped {
                 stamp,
                 command: MotionCommand::AtRest { position },
-            }) => {
-                let request = MovementRequest::new(MovementMode::Forward, position).unasked();
-                if !self.session.is_trailing_stop(stamp.on(&request)) {
-                    return;
-                }
-                (stamp, StepCommand::Move(request))
-            }
+            }) => match self.rest_step(stamp, position) {
+                Some(step) => (stamp, step),
+                None => return,
+            },
             ClientCommand::Motion(Stamped {
                 command: MotionCommand::ClimbReach { per_step },
                 ..
@@ -298,23 +295,36 @@ impl Play {
             ),
             StepCommand::Turn { .. } => panic!("not a sample"),
         };
+        let injected = injected.or(refuse.then_some("the test refuses it"));
         let refused = result
             .err()
             .map(|reason| format!("{reason:#}"))
-            .or_else(|| injected.map(str::to_owned))
-            .or_else(|| refuse.then(|| "the test refuses it".to_owned()));
+            .or_else(|| injected.map(str::to_owned));
         if !(cycle && self.forgives) {
             self.refused.extend(refused.clone());
         }
+        self.answer(now, stamp.created, refused);
+    }
+
+    /// The step for a rest fact, when the worker would stop on it.
+    fn rest_step(&self, stamp: Stamp, position: WorldPosition) -> Option<StepCommand> {
+        let request = MovementRequest::new(MovementMode::Forward, position).unasked();
+        self.session
+            .is_trailing_stop(stamp.on(&request))
+            .then_some(StepCommand::Move(request))
+    }
+
+    /// Queues the session's answer to the sample made at `created`.
+    fn answer(&mut self, now: Instant, created: Instant, refused: Option<String>) {
         self.answers.push_back(Answer {
             due: now + self.delay,
-            created: stamp.created,
+            created,
             position: self.session.position(),
             basis: self.session.swim_basis(),
             event: WorldEvent::MotionAnswer(Admitted {
                 session_id: SESSION,
                 event: MotionAnswer::Sent {
-                    created: stamp.created,
+                    created,
                     position: self.session.position(),
                     refused,
                 },
@@ -562,7 +572,7 @@ fn releasing_forward_with_a_full_queue_retries_without_replaying_the_run() {
             .unwrap();
     }
     assert_eq!(play.session.position(), end);
-    assert!(play.refused.is_empty());
+    assert_eq!(play.refused, [""; 0]);
     assert!(!play.session.stop_pending());
 }
 

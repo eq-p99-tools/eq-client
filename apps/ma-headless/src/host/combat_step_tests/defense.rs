@@ -99,7 +99,7 @@ fn answer_steps(rig: &mut Rig, session: &mut MotionSession, refuse_stops: &mut u
         let StepCommand::Ground { request, state } = step.command else {
             panic!("expected a ground step");
         };
-        if *refuse_stops > 0 && !state.held() && state.velocity() == [0.; 2] {
+        if *refuse_stops > 0 && !state.held() && state.velocity().iter().all(|speed| *speed == 0.) {
             assert!(session.travel_pending());
             *refuse_stops -= 1;
             rig.receive(ClientEvent::World(motion(MotionAnswer::Sent {
