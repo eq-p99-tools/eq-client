@@ -1066,3 +1066,89 @@ def test_refuse_old_host_report_before_creating_a_run(
     assert "--host-report already exists" in capsys.readouterr().err
     assert not run.exists()
     assert host.read_text(encoding="utf-8") == '{"version":1}'
+
+
+def test_temperature_cli_validation_and_report_logging(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`--temperature != 1.0` is refused while learning or deterministic, and logged in report."""
+    from eq_agent_trainer import train_ppo
+
+    # Refused while learning (without --no-learn).
+    with pytest.raises(SystemExit) as exc_learn:
+        train_ppo.main(
+            [
+                "--init-checkpoint",
+                "unused",
+                "--run-dir",
+                str(tmp_path / "run_learn"),
+                "--temperature",
+                "0.5",
+            ]
+        )
+    assert exc_learn.value.code == 2
+    assert "requires --no-learn" in capsys.readouterr().err
+
+    # Refused when combined with --deterministic.
+    with pytest.raises(SystemExit) as exc_det:
+        train_ppo.main(
+            [
+                "--init-checkpoint",
+                "unused",
+                "--run-dir",
+                str(tmp_path / "run_det"),
+                "--no-learn",
+                "--deterministic",
+                "--temperature",
+                "0.5",
+            ]
+        )
+    assert exc_det.value.code == 2
+    assert "cannot be combined with --deterministic" in capsys.readouterr().err
+
+    # Refused when non-positive.
+    with pytest.raises(SystemExit) as exc_zero:
+        train_ppo.main(
+            [
+                "--init-checkpoint",
+                "unused",
+                "--run-dir",
+                str(tmp_path / "run_zero"),
+                "--no-learn",
+                "--temperature",
+                "0",
+            ]
+        )
+    assert exc_zero.value.code == 2
+    assert "finite positive" in capsys.readouterr().err
+
+    # Accepted with --no-learn, passed to PolicyServerEngine, and recorded in config.json + report.
+    ckpt = tmp_path / "bc.pt"
+    save_policy_weights(TacticalPolicyNet(), ckpt, policy_version=3)
+    run_dir = tmp_path / "run_temp"
+    seen_temps: list[float] = []
+
+    async def _fake_serve(server: AsyncIpcServer, _host_report: Path | None) -> None:
+        seen_temps.append(server.engine.temperature)
+
+    monkeypatch.setattr(train_ppo, "_serve_run", _fake_serve)
+    train_ppo.main(
+        [
+            "--init-checkpoint",
+            str(ckpt),
+            "--run-dir",
+            str(run_dir),
+            "--no-learn",
+            "--temperature",
+            "0.4",
+            "--device",
+            "cpu",
+        ]
+    )
+    assert seen_temps == [pytest.approx(0.4)]
+    cfg_json = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+    rep_json = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+    assert cfg_json["temperature"] == pytest.approx(0.4)
+    assert rep_json["temperature"] == pytest.approx(0.4)

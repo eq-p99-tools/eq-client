@@ -45,6 +45,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Sample actions stochastically instead of greedy/mean decoding.",
     )
     parser.add_argument(
+        "--temperature",
+        type=float,
+        default=1.0,
+        help="Sampling temperature when --stochastic is set (< 1 lowers randomness, default 1.0).",
+    )
+    parser.add_argument(
         "--rollout-horizon",
         type=int,
         default=512,
@@ -72,12 +78,16 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    args = build_arg_parser().parse_args(argv)
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    if args.temperature != 1.0 and not args.stochastic:
+        parser.error("--temperature != 1.0 requires --stochastic; the best guess has no sampling")
     engine = load_engine_from_checkpoint(
         args.checkpoint,
         config_path=args.config,
         device=args.device,
         deterministic=not args.stochastic,
+        temperature=args.temperature,
         rollout_horizon=args.rollout_horizon,
         watch=args.watch_checkpoint,
     )

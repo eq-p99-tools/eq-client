@@ -1104,6 +1104,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Best guess instead of sampling (requires --no-learn).",
     )
     parser.add_argument(
+        "--temperature",
+        type=float,
+        default=1.0,
+        help="Sampling temperature (< 1.0 lowers randomness; requires --no-learn, default 1.0).",
+    )
+    parser.add_argument(
         "--host-report",
         type=Path,
         help="Exit after ma-headless publishes this new report and all clients disconnect.",
@@ -1120,6 +1126,12 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.deterministic and not args.no_learn:
         parser.error("--deterministic requires --no-learn; PPO learning samples actions")
+    if not math.isfinite(args.temperature) or args.temperature <= 0.0:
+        parser.error("--temperature must be a finite positive number")
+    if args.temperature != 1.0 and not args.no_learn:
+        parser.error("--temperature != 1.0 requires --no-learn; PPO learning uses unscaled policy")
+    if args.temperature != 1.0 and args.deterministic:
+        parser.error("--temperature != 1.0 cannot be combined with --deterministic")
     run_dir = Path(args.run_dir)
     if args.host_report and args.host_report.resolve() == (run_dir / "report.json").resolve():
         parser.error("--host-report must be separate from the trainer's report.json")
@@ -1146,6 +1158,7 @@ def main(argv: list[str] | None = None) -> None:
                 "ppo": ppo_cfg.to_dict(),
                 "learning": not args.no_learn,
                 "deterministic": args.deterministic,
+                "temperature": float(args.temperature),
             },
             indent=2,
         )
@@ -1190,6 +1203,7 @@ def main(argv: list[str] | None = None) -> None:
         model if learner is None else learner.policy,
         device=args.device,
         deterministic=args.deterministic,
+        temperature=args.temperature,
         policy_version=version,
         rollout_horizon=ppo_cfg.rollout_horizon,
         watch_checkpoint=None if learner is None else live_ckpt,
@@ -1223,6 +1237,7 @@ def main(argv: list[str] | None = None) -> None:
         summary = {
             "learning": not args.no_learn,
             "deterministic": args.deterministic,
+            "temperature": float(args.temperature),
             "policy_version": version if learner is None else learner.policy_version,
             "rollouts": {
                 **counts.summary(collector.emitted),
