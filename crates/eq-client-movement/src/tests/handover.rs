@@ -53,6 +53,7 @@ pub(super) struct Play {
     forgives: bool,
     /// Refuse the next sample.
     refuse_next: bool,
+    refuse_ground: Option<&'static str>,
     /// The postures the player asked for.
     pub(super) asked: Vec<Posture>,
     pub(super) jumps: usize,
@@ -136,6 +137,7 @@ impl Play {
             refused: Vec::new(),
             forgives: false,
             refuse_next: false,
+            refuse_ground: None,
             asked: Vec::new(),
             jumps: 0,
             falls: 0,
@@ -166,6 +168,10 @@ impl Play {
             self.session
                 .allow_carrier(self.ship.map(|ship| (ship, WorldPosition::default())));
             for command in self.bench.frame(self.frame) {
+                self.take(command);
+            }
+            let rest = self.bench.sent.rest.borrow_mut().take();
+            if let Some(command) = rest {
                 self.take(command);
             }
             self.present();
@@ -204,6 +210,16 @@ impl Play {
         let now = self.bench.now + self.bench.sent.late.get();
         let (stamp, step) = match command {
             ClientCommand::Motion(Stamped {
+                stamp,
+                command: MotionCommand::AtRest { position },
+            }) => {
+                let request = MovementRequest::new(MovementMode::Forward, position).unasked();
+                if !self.session.is_trailing_stop(stamp.on(&request)) {
+                    return;
+                }
+                (stamp, StepCommand::Move(request))
+            }
+            ClientCommand::Motion(Stamped {
                 command: MotionCommand::ClimbReach { per_step },
                 ..
             }) => return self.session.set_climb(per_step),
@@ -237,9 +253,14 @@ impl Play {
             other => panic!("not a movement command: {other:?}"),
         };
         let mut refuse = false;
+        let mut injected = None;
         // Only a step from a place the session has carries its own path.
         let cycle = matches!(&step, StepCommand::Move(request) if request.history.is_some());
         let result = match step {
+            StepCommand::Ground { .. } if self.refuse_ground.is_some() => {
+                injected = self.refuse_ground.take();
+                Ok(())
+            }
             StepCommand::Ground { .. } if std::mem::take(&mut self.refuse_next) => {
                 refuse = true;
                 Ok(())
@@ -280,6 +301,7 @@ impl Play {
         let refused = result
             .err()
             .map(|reason| format!("{reason:#}"))
+            .or_else(|| injected.map(str::to_owned))
             .or_else(|| refuse.then(|| "the test refuses it".to_owned()));
         if !(cycle && self.forgives) {
             self.refused.extend(refused.clone());
@@ -517,6 +539,122 @@ fn a_run_off_a_ledge_never_stands_still() {
             (play.shown.last().unwrap().at.y - 7.0).abs() < 0.1,
             "{note}"
         );
+    }
+}
+
+#[test]
+fn releasing_forward_with_a_full_queue_retries_without_replaying_the_run() {
+    let mut play = Play::new(zone(10.), 13., 16, 0);
+    play.run_up();
+    assert!(play.session.travel_pending());
+    let end = play.session.position();
+    let _full = play.bench.queue(0);
+    play.hold(&[]).frames(1);
+    assert_eq!(play.bench.controls.sample.held, Some(Held::Refused));
+    let drained = play.bench.queue(4);
+    for _ in 0..90 {
+        play.frames(1);
+        for command in drained.try_iter() {
+            play.take(command);
+        }
+        play.session
+            .tick_sample(play.bench.now, |_| Ok(()))
+            .unwrap();
+    }
+    assert_eq!(play.session.position(), end);
+    assert!(play.refused.is_empty());
+    assert!(!play.session.stop_pending());
+}
+
+#[test]
+fn releasing_forward_during_a_drop_tells_the_session_about_the_stop() {
+    use eq_network_game::movement::{TITANIUM_FLAGS, TITANIUM_UPDATE_COUNTER, UpdateGate};
+
+    // Vary where the release falls inside a stride. A stride can cover
+    // distance even when its final frame has no horizontal speed left.
+    for (frame, delay) in [(16, 0), (16, 80), (33, 50)] {
+        for extra in 0..=12 {
+            let note = format!("{frame} ms frames, {delay} ms delay, release after {extra}");
+            let mut ledge = stretch(-20., 40., 16.);
+            ledge.extend(stretch(-20., 200., 5.));
+            let mut play = Play::new(over_water(ledge), 19., frame, delay);
+            play.session = play
+                .session
+                .with_gate(Some(UpdateGate::Flagged {
+                    pack: |sample| sample.packet(),
+                    rule: TITANIUM_FLAGS,
+                }))
+                .with_counter(TITANIUM_UPDATE_COUNTER);
+            play.run_up();
+            let limit = play.bench.now + Duration::from_secs(2);
+            while play.bench.drawn.translation.y > 18. {
+                assert!(play.bench.now < limit, "never left the ledge: {note}");
+                play.frames(1);
+            }
+            play.frames(extra);
+            assert!(play.session.travel_pending(), "{note}");
+            play.hold(&[]);
+            let end = play.bench.now + Duration::from_millis(1500);
+            while play.bench.now + play.frame <= end {
+                play.frames(1);
+                play.session
+                    .tick_sample(play.bench.now, |_| Ok(()))
+                    .unwrap();
+            }
+            assert!(play.refused.is_empty(), "{note}: {:?}", play.refused);
+            assert!((play.session.position().z - 8.).abs() < 0.1, "{note}");
+            assert!(!play.session.stop_pending(), "still running: {note}");
+            let at = play.session.sampled();
+            play.lasting(500);
+            assert_eq!(play.session.sampled(), at, "kept posting stops: {note}");
+        }
+    }
+}
+
+#[test]
+fn resting_after_a_height_change_recovers_from_each_ground_refusal() {
+    for reason in [
+        "stale movement request",
+        "movement samples arrive too frequently",
+        "ground velocity 18.65 exceeds the 18.60 its last frame and input allow",
+    ] {
+        let mut drop = stretch(-20., 40., 16.);
+        drop.extend(stretch(-20., 200., 5.));
+        let mut step = stretch(-20., 200., 5.);
+        step.extend(stretch(40., 200., 9.));
+        for (name, ground, height) in [
+            ("drop", drop, 19.),
+            ("step", step, 8.),
+            ("slope", slope(0.25), 43.),
+        ] {
+            let ground = crate::bench::rest::with_body(over_water(ground));
+            let mut play = Play::new(ground, height, 16, 0);
+            play.run_up();
+            let limit = play.bench.now + Duration::from_secs(3);
+            while match name {
+                "drop" => play.session.position().z > 8.1,
+                "step" => play.session.position().z < 11.9,
+                _ => play.session.position().z > 33.,
+            } {
+                assert!(
+                    play.bench.now < limit,
+                    "never reached {name}: {:?}",
+                    play.session.position()
+                );
+                play.frames(1);
+            }
+            assert!(play.session.travel_pending());
+            play.refuse_ground = Some(reason);
+            play.hold(&[]);
+            for _ in 0..62 {
+                play.frames(1);
+                play.session
+                    .tick_sample(play.bench.now, |_| Ok(()))
+                    .unwrap();
+            }
+            assert_eq!(play.refused, [reason], "{name}");
+            assert!(!play.session.stop_pending(), "{name}: {reason}");
+        }
     }
 }
 

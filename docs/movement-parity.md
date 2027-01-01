@@ -28,6 +28,14 @@ place meanwhile, for up to about 0.2 s. A run with a strafe goes faster than
 the run, so a jump out of one waits a frame or two with its word, and slows to
 half for that time.
 
+[I] A final stride can carry speed over the interval even when the last
+frame ends at rest. Both hosts report a grounded, stationary body with
+its point and heading at the minimum sample interval. The worker alone
+knows whether the server still needs a stop. It checks a fresh matching
+observation as an ordinary unasked move. A refusal or full queue leaves
+the next observation free to retry. A mismatch is logged and never used
+to relocate the player. Standing sends only the usual heartbeats.
+
 [R] Gravity acts on a walk on every frame, and only the floor under the body
 stops it (`0x4c0391`, `0x48b6c5`). The body is on the ground while its feet,
 moved by the speed they fall at, are within 0.501 of that floor (`0x48a2f4`).
