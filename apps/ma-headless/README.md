@@ -473,7 +473,8 @@ queue closes when its last user lets go. If old
 workers are still finishing, the host can defer a new load to a later
 frame while the other slots keep running.
 
-Urgent group calls ("run", "zoned" and "inc <name>") can follow another line immediately.
+Urgent group calls ("run", "zoned", "inc <name>" and "pull cancelled")
+can follow another line immediately.
 Repeating the same line waits ten seconds. Calls from current members match whole lines,
 ignoring case and closing punctuation except question marks. "oom?" and
 "mana check?" ask for a mana check. "run?" and "inc?" give no orders.
@@ -727,6 +728,13 @@ up to cast, move or respond to a fight. This extra time sitting keeps
 the camp goal active, including the puller's search for targets.
 The usual low mana and ready thresholds still apply. A caster that has
 said ready can stay seated until full.
+
+The current puller's group `inc` or `inc <name>` gets resting members
+on their feet before contact, including when an agent takes over pulling.
+The call chooses no target. Once combat reaches camp, the fight itself
+keeps them up. An agent that withdraws an announced pull before handover
+says `pull cancelled`. Only the same puller's cancellation ends the watch.
+Without an arrival or cancellation the call expires after 60 seconds.
 
 Casters use the inventory gauge's calculated maximum mana when its
 inputs are known. A positive value unchanged through 30 seconds of

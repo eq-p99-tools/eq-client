@@ -1,6 +1,101 @@
 use super::*;
 use eq_network_game::chat::{ChatCommand, OutboundChat};
 
+fn seated_watcher() -> (Party, ZoneCache) {
+    let meditate::Cleric { mut rig, floor, .. } = meditate::Cleric::seated();
+    let names = ["Example", "Tarin", "Tavi"].map(String::from);
+    rig.host.agents = names.to_vec();
+    rig.host.until = Some(rig.now + Duration::from_secs(90));
+    add_members(&mut rig, 1, true, 1, names);
+    let mut plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/camp.json")).unwrap();
+    plan["roles"] = serde_json::json!(["healer", "puller", "main-tank"]);
+    let party = Party {
+        slots: vec![Session::offline(rig.host)],
+        sent: vec![rig.sent],
+        plan: serde_json::from_value(plan).unwrap(),
+        pull: Pull::default(),
+        output: rig.output,
+        start: rig.now + Duration::from_millis(250),
+        sighting: None,
+    };
+    (party, floor)
+}
+
+fn posture(p: &mut Party, floor: &mut ZoneCache, second: u64) -> Option<Posture> {
+    let now = p.start + Duration::from_secs(second);
+    p.pull.apply(&p.plan, &mut p.slots, now);
+    let host = &mut p.slots[0].host;
+    host.motion.test_clock(now);
+    host.prepare(Some(floor), now, &mut p.output);
+    let _ = host.decide(now, None, &mut p.output);
+    p.sent[0].try_iter().find_map(meditate::requested)
+}
+
+fn stand_for_pull(p: &mut Party, floor: &mut ZoneCache) {
+    retreat::line_at(p, 0, "Tarin", "inc a patrol", 1);
+    assert_eq!(posture(p, floor, 1), Some(Posture::Standing));
+    p.event(
+        0,
+        1,
+        WorldEvent::Posture {
+            spawn_id: 9,
+            posture: PostureState::Standing,
+        },
+    );
+}
+
+#[test]
+fn the_cleric_stands_before_contact_and_sits_after_the_fight() {
+    let (mut p, mut floor) = seated_watcher();
+    stand_for_pull(&mut p, &mut floor);
+    assert_eq!(posture(&mut p, &mut floor, 3), None);
+    p.swing(0, 4, 42, 44);
+    for t in [4, 5] {
+        assert_eq!(posture(&mut p, &mut floor, t), None);
+    }
+    p.event(0, 6, WorldEvent::Despawn(42));
+    assert_eq!(posture(&mut p, &mut floor, 10), Some(Posture::Sitting));
+}
+
+#[test]
+fn only_the_current_puller_can_open_or_cancel_the_watch() {
+    let (mut p, mut floor) = seated_watcher();
+    retreat::line_at(&mut p, 0, "Tavi", "inc", 0);
+    assert_eq!(posture(&mut p, &mut floor, 0), None);
+    stand_for_pull(&mut p, &mut floor);
+    retreat::line_at(&mut p, 0, "Tavi", "pull cancelled", 2);
+    assert_eq!(posture(&mut p, &mut floor, 2), None);
+    retreat::line_at(&mut p, 0, "Tarin", "pull cancelled", 3);
+    assert_eq!(posture(&mut p, &mut floor, 3), Some(Posture::Sitting));
+}
+
+#[test]
+fn only_a_fresh_call_counts_when_the_tank_takes_over() {
+    let (mut p, mut floor) = seated_watcher();
+    retreat::line_at(&mut p, 0, "Tavi", "inc", 0);
+    assert_eq!(posture(&mut p, &mut floor, 0), None);
+    p.event(
+        0,
+        1,
+        WorldEvent::HealthPercent {
+            spawn_id: 44,
+            percent: 0,
+        },
+    );
+    assert_eq!(posture(&mut p, &mut floor, 1), None);
+    retreat::line_at(&mut p, 0, "Tavi", "inc", 2);
+    assert_eq!(posture(&mut p, &mut floor, 2), Some(Posture::Standing));
+}
+
+#[test]
+fn an_unseen_pull_keeps_the_cleric_up_for_at_most_a_minute() {
+    let (mut p, mut floor) = seated_watcher();
+    stand_for_pull(&mut p, &mut floor);
+    assert_eq!(posture(&mut p, &mut floor, 60), None);
+    assert_eq!(posture(&mut p, &mut floor, 61), Some(Posture::Sitting));
+}
+
 fn frame(party: &mut Party, second: u64) {
     let mut args = planned();
     args.camp_plan = Some(party.plan.clone());

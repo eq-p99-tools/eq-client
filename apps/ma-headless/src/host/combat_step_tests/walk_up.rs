@@ -564,6 +564,53 @@ fn an_incoming_miss_keeps_the_tank_home_but_allows_one_tag() {
 }
 
 #[test]
+fn losing_the_announced_target_calls_it_off_even_during_chat_spacing() {
+    let mut party = Party::near_patrol();
+    party.swing(0, 3, 9, 42);
+    assert_eq!(party.tick(3), Phase::Return);
+    let now = party.start + Duration::from_secs(3);
+    assert!(party.slots[0].host.group_line(now, true));
+    party.event(0, 4, WorldEvent::Despawn(42));
+    party.tick(4);
+    assert!(
+        party.slots[0]
+            .host
+            .group_line(now + Duration::from_secs(1), false)
+    );
+    assert_eq!(roles::lines(&party, 0), ["inc a patrol", "pull cancelled"]);
+}
+
+#[test]
+fn the_puller_calls_off_only_an_announced_pull() {
+    for announced in [false, true] {
+        let mut party = Party::near_patrol();
+        party.swing(0, 3, 9, 42);
+        assert_eq!(party.tick(3), Phase::Return);
+        if announced {
+            assert!(
+                party.slots[0]
+                    .host
+                    .group_line(party.start + Duration::from_secs(3), true)
+            );
+            assert_eq!(roles::lines(&party, 0), ["inc a patrol"]);
+        }
+        party.walk_to(6, 1., 2.);
+        party.tick(6);
+        party.tick(13);
+        let host = &mut party.slots[0].host;
+        let now = party.start + Duration::from_secs(13);
+        assert_eq!(host.group_line(now, false), announced);
+        assert!(!host.group_line(now + Duration::from_secs(1), false));
+        let lines = roles::lines(&party, 0);
+        if announced {
+            assert_eq!(lines, ["pull cancelled"]);
+        } else {
+            assert!(lines.is_empty());
+        }
+    }
+}
+
+#[test]
 fn no_response_for_ten_seconds_ends_the_pull_even_if_already_home() {
     let mut party = Party::near_patrol();
     party.swing(0, 3, 9, 42);

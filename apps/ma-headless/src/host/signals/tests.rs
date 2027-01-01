@@ -326,7 +326,10 @@ fn an_incoming_call_bypasses_spacing_but_cannot_outlive_the_pull() {
     let now = Instant::now();
     let mut s = Signals::default();
     s.sent(Kind::Check, now);
-    s.incoming = Some(("a patrol".into(), now + Duration::from_secs(15)));
+    s.incoming = Some(PullLine::Pending(
+        "a patrol".into(),
+        now + Duration::from_secs(15),
+    ));
     assert_eq!(
         s.outgoing(now + Duration::from_secs(1), None, (50, 80), true, None),
         Some(Kind::Incoming)

@@ -26,6 +26,7 @@ enum Kind {
     ReadyCheck,
     NotReady,
     Incoming,
+    CancelPull,
     Help,
     Run,
     Zoned,
@@ -53,6 +54,7 @@ const fn group(words: &'static str, kind: Kind, seconds: u64) -> Phrase {
         closes: match kind {
             Kind::Low => Some(Kind::Ready),
             Kind::Ready => Some(Kind::Low),
+            Kind::CancelPull => Some(Kind::Incoming),
             Kind::AtWatch
             | Kind::Check
             | Kind::NotReady
@@ -88,6 +90,7 @@ const PHRASES: &[Phrase] = &[
         ..group("inc", Kind::Incoming, 60)
     },
     group("inc", Kind::Incoming, 60),
+    group("pull cancelled", Kind::CancelPull, 0),
     group("pulling", Kind::Pulling, 90),
     group("tanking", Kind::Tanking, 90),
     group("help", Kind::Help, 60),
@@ -259,12 +262,18 @@ pub(super) struct Signals {
     crossing: CrossingCall,
     seen: Vec<String>,
     zone: String,
-    incoming: Option<(String, Instant)>,
+    incoming: Option<PullLine>,
     last_line: Option<Instant>,
     recent_urgent: Vec<(Instant, String)>,
     announced: Option<Kind>,
     low: bool,
     roles: Announcements,
+}
+
+enum PullLine {
+    Pending(String, Instant),
+    Sent,
+    Cancel(Instant),
 }
 
 #[derive(Default)]
@@ -277,7 +286,7 @@ struct Announcements {
 impl Signals {
     #[cfg(test)]
     pub(super) fn has_incoming(&self) -> bool {
-        self.incoming.is_some()
+        matches!(self.incoming, Some(PullLine::Pending(..)))
     }
 
     pub(super) fn await_ready(&mut self, name: String) {
@@ -574,16 +583,13 @@ impl Signals {
         let age = self
             .last_line
             .map_or(Duration::MAX, |at| now.saturating_duration_since(at));
-        if !pulling
-            || self
-                .incoming
-                .as_ref()
-                .is_some_and(|(_, until)| now >= *until)
-        {
-            self.incoming = None;
-        }
-        if self.incoming.is_some() {
-            return Some(Kind::Incoming);
+        match &self.incoming {
+            Some(PullLine::Pending(_, until)) if pulling && now < *until => {
+                return Some(Kind::Incoming);
+            }
+            Some(PullLine::Cancel(until)) if now < *until => return Some(Kind::CancelPull),
+            Some(PullLine::Sent) if pulling => {}
+            _ => self.incoming = None,
         }
         if age < SPACING {
             return None;
@@ -639,6 +645,8 @@ impl Signals {
         } else if kind == Kind::Zoned {
             self.crossing = CrossingCall::Sent;
         } else if kind == Kind::Incoming {
+            self.incoming = Some(PullLine::Sent);
+        } else if kind == Kind::CancelPull {
             self.incoming = None;
         } else if matches!(kind, Kind::Tanking | Kind::Pulling) {
             self.roles.said_tank |= kind == Kind::Tanking;
@@ -761,8 +769,17 @@ impl Host {
         if let Some(spawn) = self.world.spawn(id) {
             let name = eq_client_core::entities::display_name(&spawn.state.name);
             let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-            self.signals.incoming = Some((name.chars().take(80).collect(), now + SPACING));
+            self.signals.incoming = Some(PullLine::Pending(
+                name.chars().take(80).collect(),
+                now + SPACING,
+            ));
         }
+    }
+
+    pub(crate) fn cancel_pull_call(&mut self, now: Instant) {
+        // A withdrawal before the warning reached the outbox needs no reply.
+        self.signals.incoming = matches!(self.signals.incoming, Some(PullLine::Sent))
+            .then_some(PullLine::Cancel(now + SPACING));
     }
 
     pub(crate) fn heard_zoned(&self) -> bool {
@@ -939,11 +956,16 @@ impl Host {
             return false;
         };
         let text = match &self.signals.incoming {
-            Some((name, _)) if row.argument && !name.is_empty() => format!("{} {name}", row.words),
+            Some(PullLine::Pending(name, _)) if row.argument && !name.is_empty() => {
+                format!("{} {name}", row.words)
+            }
             _ => row.words.to_owned(),
         };
         // Compare the whole line, even across an intervening call about another creature.
-        let urgent = matches!(kind, Kind::Run | Kind::Incoming | Kind::Zoned);
+        let urgent = matches!(
+            kind,
+            Kind::Run | Kind::Incoming | Kind::CancelPull | Kind::Zoned
+        );
         if urgent {
             let recent = &mut self.signals.recent_urgent;
             recent.retain(|(at, _)| now.saturating_duration_since(*at) < SPACING);
@@ -982,7 +1004,7 @@ impl Host {
 
     pub(crate) fn finish_pull_calls(
         &mut self,
-        arrived: bool,
+        incoming: Option<(u16, u64)>,
         help_until: Option<((u16, u64), Instant)>,
     ) {
         self.signals.heard.retain_mut(|s| {
@@ -994,7 +1016,7 @@ impl Host {
                 // can extend the first deadline.
                 s.expires = s.expires.min(until);
             }
-            s.kind != Kind::Incoming || !arrived
+            s.kind != Kind::Incoming || Some(s.member.binding) == incoming
         });
     }
 

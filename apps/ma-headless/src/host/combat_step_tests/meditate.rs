@@ -5,14 +5,14 @@ use eq_client_core::{
     alternate_advancement::{AdvancementAnswer, Update},
 };
 
-struct Cleric {
-    rig: Rig,
-    floor: ZoneCache,
+pub(super) struct Cleric {
+    pub(super) rig: Rig,
+    pub(super) floor: ZoneCache,
     maximum: u32,
 }
 
 impl Cleric {
-    fn seated() -> Self {
+    pub(super) fn seated() -> Self {
         let mut rig = Rig::new(
             64,
             &[
@@ -89,16 +89,18 @@ impl Cleric {
         rig.host
             .prepare(Some(&mut self.floor), rig.now, &mut rig.output);
         let _ = rig.host.decide(rig.now, None, &mut rig.output);
-        rig.sent.try_iter().find_map(|cmd| {
-            let ClientCommand::Posture(cmd) = cmd else {
-                return None;
-            };
-            let PostureCommand::Set { posture, .. } = cmd.command else {
-                return None;
-            };
-            Some(posture)
-        })
+        rig.sent.try_iter().find_map(requested)
     }
+}
+
+pub(super) fn requested(cmd: ClientCommand) -> Option<Posture> {
+    let ClientCommand::Posture(cmd) = cmd else {
+        return None;
+    };
+    let PostureCommand::Set { posture, .. } = cmd.command else {
+        return None;
+    };
+    Some(posture)
 }
 
 #[test]

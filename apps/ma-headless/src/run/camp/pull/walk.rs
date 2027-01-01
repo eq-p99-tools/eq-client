@@ -458,9 +458,10 @@ impl Track {
         self.withdrawals.push(line);
     }
 
-    pub(super) fn return_failed(&mut self, slot: u32, reason: &str) {
+    pub(super) fn return_failed(&mut self, host: &mut Host, now: Instant, reason: &str) {
         if matches!(self.walk, Walk::Home { .. }) {
-            self.withdraw(slot, reason);
+            self.withdraw(host.slot, reason);
+            host.cancel_pull_call(now);
         }
     }
 
@@ -673,6 +674,7 @@ impl Track {
                     {
                         self.failed.insert(*target, now + FAILED_PULL);
                     }
+                    host.cancel_pull_call(now);
                     return self.cancel(host.slot, now, "no response");
                 }
                 // The normal return handles inner arrival and blocked arrivals.
