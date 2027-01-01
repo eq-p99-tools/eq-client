@@ -40,6 +40,7 @@ fn ten_seconds(assisted: bool, delays: &[u64]) -> Measurement {
     use crate::motion::latency_tests;
     use eq_network_game::movement::{MotionSession, TITANIUM_FLAGS, UpdateGate};
     let (mut app, requests, news) = latency_tests::timing_app();
+    let requests = Requests(requests);
     app.insert_resource(world(100.))
         // timing_app's small floor ends at20 units; this matched ten-second
         // ordinary-run row needs continuous ground for about299 units.
