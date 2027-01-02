@@ -41,6 +41,9 @@ pub(crate) struct Args {
     /// Write payload-free per-batch IPC timings to a new CSV file on shutdown.
     #[arg(long, value_name = "FILE", requires = "policy")]
     pub ipc_timings: Option<PathBuf>,
+    /// Log built-in decisions through queue acceptance to a new CSV on shutdown.
+    #[arg(long, value_name = "FILE", requires = "policy")]
+    pub decision_timings: Option<PathBuf>,
     /// Write final per-slot and group scores to a new JSON file, even without recording.
     #[arg(long, value_name = "FILE")]
     pub run_report: Option<PathBuf>,
@@ -142,6 +145,11 @@ impl Args {
     }
 
     fn check_policy(&self, slot: u32, requested: bool, options: &LocalAgentOptions) -> Checked<()> {
+        if self.decision_timings.is_some()
+            && !matches!(options.policy, Some(PolicyChoice::Heuristic))
+        {
+            return Err("--decision-timings requires the heuristic policy");
+        }
         if self.ipc_timings.is_some() && !matches!(options.policy, Some(PolicyChoice::Ipc(_))) {
             return Err("--ipc-timings requires an IPC policy");
         }

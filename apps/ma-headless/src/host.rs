@@ -391,6 +391,9 @@ impl Host {
             | ClientEvent::FilesChecking(_)
             | ClientEvent::FilesOutdated { .. } => return,
         };
+        if let Some(log) = &mut output.decisions {
+            log.drained(self.slot, Instant::now());
+        }
         self.apply(&update, now, output);
     }
 
@@ -1200,30 +1203,56 @@ impl Host {
             }
             return None;
         }
-        match agent.beat_watching_pulls(frame, self.sight.watching(), |obs, keys| {
-            self.retreat.observe_enemies(obs);
-            self.sight.sample(obs, keys, now);
-        }) {
+        let decision = &self.queue.decision;
+        let result = agent.beat_with_decision(
+            frame,
+            self.sight.watching(),
+            |obs, keys| {
+                self.retreat.observe_enemies(obs);
+                self.sight.sample(obs, keys, now);
+            },
+            || {
+                if output.decisions.is_some() {
+                    decision.set(Some(crate::run::timing::Dispatch::new(Instant::now())));
+                }
+            },
+        );
+        match result {
             Ok(beat) => {
                 let overflow = agent.threat_overflow();
-                if overflow > 0 && !self.crowded {
-                    eprintln!(
-                        "slot {} continuing with the nearest 24 attackers ({overflow} more)",
-                        self.slot
-                    );
-                }
-                self.journal.tick = Some((beat.tick_id, beat.tick_ms));
-                self.skill_events(None, now);
-                self.crowded = overflow > 0;
-                self.end_pause(now);
-                output.record(beat.completed);
-                beat.request
+                self.finish_beat(beat, overflow, now, output)
             }
             Err(gap) => {
                 self.interrupt(gap, now, output);
                 None
             }
         }
+    }
+
+    fn finish_beat(
+        &mut self,
+        beat: eq_client_agent::Beat,
+        overflow: usize,
+        now: Instant,
+        output: &mut Output,
+    ) -> Option<AgentStepInput> {
+        if let Some(log) = &mut output.decisions
+            && let Some(dispatch) = self.queue.decision.take()
+        {
+            log.record(self.slot, beat.tick_id, dispatch);
+        }
+        if overflow > 0 && !self.crowded {
+            eprintln!(
+                "slot {} continuing with the nearest 24 attackers ({overflow} more)",
+                self.slot
+            );
+        }
+        self.journal.tick = Some((beat.tick_id, beat.tick_ms));
+        self.skill_events(None, now);
+        self.crowded = overflow > 0;
+        self.end_pause(now);
+        output.record(beat.completed);
+        beat.request
     }
 
     /// Revalidate after polling replies. A wake between frames may retire

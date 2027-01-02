@@ -620,32 +620,24 @@ impl AgentController {
         &mut self,
         frame: SimulationFrame<'_, R>,
     ) -> Result<Beat, ObservationGap> {
-        self.beat_observing(frame, |_| {})
+        self.beat_with_decision(frame, false, |_, _| {}, || {})
     }
 
     /// Share exactly the policy's observation with a group coordinator.
     /// This also works when the built-in policy consumes the request here.
-    ///
-    /// # Errors
-    /// Returns the same observation gaps as [`Self::beat`].
-    pub fn beat_observing<R: Into<crate::ModelRadius>>(
-        &mut self,
-        frame: SimulationFrame<'_, R>,
-        observe: impl FnOnce(&crate::AgentObservation),
-    ) -> Result<Beat, ObservationGap> {
-        self.beat_watching_pulls(frame, false, |obs, _| observe(obs))
-    }
-
     /// When watching camp, also share eligible spawn identities from the
     /// complete projection. These never enter the policy or recording.
+    /// `decided` runs immediately after the built-in policy chooses its
+    /// reply and before dispatch can queue it.
     ///
     /// # Errors
     /// Returns the same observation gaps as [`Self::beat`].
-    pub fn beat_watching_pulls<R: Into<crate::ModelRadius>>(
+    pub fn beat_with_decision<R: Into<crate::ModelRadius>>(
         &mut self,
         frame: SimulationFrame<'_, R>,
         watching: bool,
         observe: impl FnOnce(&crate::AgentObservation, &[(u16, u64)]),
+        decided: impl FnOnce(),
     ) -> Result<Beat, ObservationGap> {
         self.goals.pull_candidates = watching.then(Vec::new);
         let now = frame.observation.now;
@@ -702,6 +694,7 @@ impl AgentController {
             self.heuristic.mana_rest =
                 self.goals.mana.is_some() && self.goals.active() != self.goals.base();
             let reply = self.heuristic.reply(&step);
+            decided();
             let mut sink = self.dispatch.frame(
                 world,
                 &mut self.evidence,

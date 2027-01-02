@@ -2,6 +2,7 @@
 //! trajectory writer can block on their own queues.
 pub(crate) mod camp;
 pub(crate) mod score;
+pub(crate) mod timing;
 use crate::{
     Outcome,
     config::{Args, Launch},
@@ -23,6 +24,7 @@ const MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct Output {
+    pub(crate) decisions: Option<timing::Decisions>,
     pub(crate) scores: score::Scores,
     pub(crate) camps: crate::host::CampZones,
     pub(crate) members: crate::host::journal::Members,
@@ -158,6 +160,11 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
         .transpose()
         .map_err(|_| "cannot create run report")?;
     let mut output = Output::open(options)?;
+    output.decisions = args
+        .decision_timings
+        .as_deref()
+        .map(timing::Decisions::open)
+        .transpose()?;
     output.scores = score::Scores::new(args.sessions);
     output.healer = args.camp_plan.as_ref().and_then(|plan| {
         launches
@@ -192,6 +199,9 @@ pub(crate) fn run(args: &Args, launches: Vec<Launch>) -> Result<(), String> {
                 result = result.and(Err("one or more sessions failed".into()));
             }
         }
+    }
+    if let Some(log) = output.decisions.take() {
+        result = result.and(log.finish().map_err(str::to_owned));
     }
     if let (Some(mut service), Some(file)) = (link, timing_file) {
         result = result.and(

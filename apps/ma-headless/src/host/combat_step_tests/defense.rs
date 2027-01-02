@@ -339,6 +339,65 @@ fn swing_at(rig: &mut Rig, target_id: u16) {
 }
 
 #[test]
+fn three_fighters_record_only_their_decision_commands_in_order() {
+    use crate::run::timing::Decisions;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fighter.csv");
+    let mut output = Output::default();
+    output.decisions = Some(Decisions::open(&path).unwrap());
+    let clients = args(&[
+        "--sessions",
+        "3",
+        "--group",
+        "--policy",
+        "heuristic",
+        "--eq-dir",
+        "fixture",
+    ])
+    .clients(group::roster_field)
+    .unwrap();
+    for launch in clients {
+        let mut rig = Rig::for_slot(launch.slot, launch.options, 32);
+        rig.host.group = launch.group;
+        rig.output = output;
+        admit_fight(&mut rig, 4, |player, enemy| {
+            enemy.position = player.position;
+        });
+        let mut cache = ready_zone();
+        rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+        acknowledge_speed(&mut rig, true);
+        rig.now += Duration::from_millis(50);
+        rig.host.motion.test_clock(rig.now);
+        rig.host.prepare(Some(&mut cache), rig.now, &mut rig.output);
+        rig.sent.try_iter().for_each(drop);
+        if launch.slot == 3 {
+            drop(rig.sent);
+        }
+        assert!(rig.host.decide(rig.now, None, &mut rig.output).is_none());
+        output = rig.output;
+    }
+    output.decisions.take().unwrap().finish().unwrap();
+    let csv = std::fs::read_to_string(path).unwrap();
+    assert_eq!(csv.lines().count(), 4, "{csv}");
+    for (slot, line) in (1..=3).zip(csv.lines().skip(1)) {
+        let fields: Vec<_> = line.split(',').collect();
+        assert_eq!(fields.len(), 9);
+        assert_eq!(fields[0], slot.to_string());
+        let time = |i: usize| fields[i].parse::<u128>().unwrap();
+        assert!(time(2) <= time(3) && time(3) <= time(4));
+        if slot == 3 {
+            assert_eq!(fields[5], "");
+            assert_eq!(fields[6], "refused");
+            assert!(time(8) > 0);
+        } else {
+            assert!(time(4) <= time(5));
+            assert_eq!(fields[6], "queued");
+            assert!(time(7) > 0);
+        }
+    }
+}
+
+#[test]
 fn setup_defense_uses_local_decisions_until_the_group_clock_starts() {
     for policy in ["heuristic", "ipc://127.0.0.1:5000"] {
         let mut rig = forming(policy);
