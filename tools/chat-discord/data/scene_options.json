@@ -13,46 +13,46 @@
   ],
   "characters": [
     {
-      "name": "Dornn Vasker",
+      "name": "Dornn",
       "class": "Warrior",
       "level": 28,
       "race": "Dwarf",
-      "manner": "stubborn, keeps his shield between the group and trouble"
+      "manner": "has played for years, types short, practical, knows the camps"
     },
     {
-      "name": "Lyssa Thistledown",
+      "name": "Lyssa",
       "class": "Cleric",
       "level": 26,
       "race": "Halfling",
-      "manner": "cheerful, scolds the reckless after every fight"
+      "manner": "friendly, main healer of a small guild, talks a lot while medding"
     },
     {
-      "name": "Orrin Valebright",
+      "name": "Orrin",
       "class": "Paladin",
       "level": 30,
       "race": "Human",
-      "manner": "polite and formal, always offers the last ration"
+      "manner": "older player, polite, asks before pulling, goes afk for his kids"
     },
     {
-      "name": "Tazrin Kald",
+      "name": "Tazrin",
       "class": "Rogue",
       "level": 24,
       "race": "Gnome",
-      "manner": "restless, jokes at the worst moment"
+      "manner": "jokes around, complains about exp, always asks what dropped"
     },
     {
-      "name": "Corva Mirelark",
+      "name": "Corva",
       "class": "Ranger",
       "level": 27,
       "race": "Wood Elf",
-      "manner": "quiet, watches the trail more than the chat"
+      "manner": "quiet, mostly one-word answers, watching a show on the side"
     },
     {
-      "name": "Hobb Fenwick",
+      "name": "Hobb",
       "class": "Shaman",
       "level": 25,
       "race": "Troll",
-      "manner": "slow-spoken, laughs at his own omens"
+      "manner": "new to the class, asks questions, makes lots of typos"
     }
   ],
   "scenarios": [
