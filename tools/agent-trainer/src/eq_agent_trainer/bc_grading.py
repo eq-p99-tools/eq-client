@@ -7,14 +7,21 @@ Complements `train_bc.py` and `targeting.py` with the pre-play gating views:
 - Keeps existing ±5-tick (±0.5 s) event metrics beside new ±10-tick (±1.0 s) event metrics for
   Taunt, Kick, and other sparse events, with explicit extra share (`FP / predicted`).
 - Excludes the host-driven walk back after a death (`MoveTo` / `Idle` / `Rest` until the agent
-  holds its own camp again) from all grading counts.
-- Reports a bar as not measurable when the run has too few events to judge it.
-- Evaluates the four pre-play bars and formats side-by-side held-out vs. training-set tables.
+  holds its own camp again), ticks where the observation itself shows the character dead or
+  unconscious, and wrong-place ticks where a viewer sees another group member far from that
+  member's actual recorded position.
+- Reports a bar as not measurable when the remaining events fall below its minimum count, and
+  flags a run as unusable when more than 10 % of its playing ticks are left out.
+- Evaluates the four pre-play bars and formats side-by-side held-out vs. training-set tables,
+  showing left-out ticks by kind, with-vs-without results (without decides), per-run breakdowns
+  with deaths, and informational attack misses on target-change ticks.
 """
 
 from __future__ import annotations
 
+import bisect
 import math
+from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
@@ -22,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from eq_agent_trainer.constants import LOCOMOTION_MODES
+from eq_agent_trainer.dataset import _recording_clock_ms
 from eq_agent_trainer.targeting import (
     ROLE_CODE_MAIN_TANK,
     ROLE_CODE_MELEE_DPS,
@@ -47,6 +55,15 @@ POLICY_GOALS: frozenset[str] = frozenset(
 )
 # The host copies the camp's center from the plan, so this only absorbs float rounding.
 CAMP_CENTER_EPS: float = 0.5
+# World-unit position discrepancy between a viewer's group/nearby observation of a teammate and
+# that teammate's own recorded self position at a synchronous tick. Normal fast-runner update lag
+# can briefly reach 56-66 units for 0.2-0.5 s before snapping back to <1 unit, whereas real
+# wrong-place stretches stay >=50 units for at least 1,000 ms (1.0 s) on the recording's clock.
+WRONG_PLACE_MIN_ERROR: float = 50.0
+WRONG_PLACE_MIN_DURATION_MS: int = 1000
+WRONG_PLACE_MAX_CLOCK_DELTA_MS: int = 500
+# A run whose excluded playing ticks (wrong-place + dead/unconscious) exceed 10 % is unusable.
+MAX_USABLE_EXCLUDED_PLAYING_FRACTION: float = 0.10
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +141,9 @@ class RoleActionGrade:
     auto_attack_extra_rate: float | None = None
     # Informational only (no bar): longest stretch of consecutive ticks alternating AttackOn/Off.
     auto_attack_max_flip_streak: int = 0
+    # Informational only (no bar): auto-attack misses falling on the same tick as a missed or
+    # extra target change.
+    auto_attack_misses_on_target_change_tick: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -149,12 +169,67 @@ class RoleActionGrade:
             "auto_attack_recall": self.auto_attack_recall,
             "auto_attack_extra_rate": self.auto_attack_extra_rate,
             "auto_attack_max_flip_streak": self.auto_attack_max_flip_streak,
+            "auto_attack_misses_on_target_change_tick": (
+                self.auto_attack_misses_on_target_change_tick
+            ),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class PrePlayGradeSnapshot:
+    """Role-split grading metrics and bar verdict for one masking view (e.g. with-excluded)."""
+
+    all: RoleActionGrade
+    main_tank: RoleActionGrade
+    helpers: RoleActionGrade
+    bars_passed: dict[str, bool | None]
+    may_play: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "all": self.all.to_dict(),
+            "main_tank": self.main_tank.to_dict(),
+            "helpers": self.helpers.to_dict(),
+            "bars_passed": dict(self.bars_passed),
+            "may_play": self.may_play,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RunPrePlayReport:
+    """Per-recording pre-play grading summary, deaths, left-out tick counts, and usability."""
+
+    name: str
+    deaths: int
+    playing_ticks: int
+    excluded_post_death_return_ticks: int
+    excluded_wrong_place_ticks: int
+    excluded_dead_or_unconscious_ticks: int
+    excluded_playing_ticks: int
+    excluded_playing_fraction: float
+    unusable: bool
+    without_excluded: PrePlayGradeSnapshot
+    with_excluded: PrePlayGradeSnapshot
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "deaths": self.deaths,
+            "playing_ticks": self.playing_ticks,
+            "excluded_post_death_return_ticks": self.excluded_post_death_return_ticks,
+            "excluded_wrong_place_ticks": self.excluded_wrong_place_ticks,
+            "excluded_dead_or_unconscious_ticks": self.excluded_dead_or_unconscious_ticks,
+            "excluded_playing_ticks": self.excluded_playing_ticks,
+            "excluded_playing_fraction": round(self.excluded_playing_fraction, 6),
+            "unusable": self.unusable,
+            "without_excluded": self.without_excluded.to_dict(),
+            "with_excluded": self.with_excluded.to_dict(),
         }
 
 
 @dataclass(frozen=True, slots=True)
 class BCPrePlayReport:
-    """Full role-split pre-play BC grading report and bar verdict."""
+    """Full role-split pre-play BC grading report and bar verdict (without left-out decides)."""
 
     all: RoleActionGrade
     main_tank: RoleActionGrade
@@ -164,6 +239,17 @@ class BCPrePlayReport:
     bars_passed: dict[str, bool | None]
     # "Not measurable" does not stop the copy from playing; only a failed bar does.
     may_play: bool = True
+    excluded_wrong_place_ticks: int = 0
+    excluded_dead_or_unconscious_ticks: int = 0
+    playing_ticks: int = 0
+    excluded_playing_ticks: int = 0
+    excluded_playing_fraction: float = 0.0
+    unusable: bool = False
+    deaths: int = 0
+    # Informational only: same runs graded WITH wrong-place and dead/unconscious ticks left in
+    # (still masking post-death walk-back). Never decides `bars_passed` or `may_play`.
+    with_excluded: PrePlayGradeSnapshot | None = None
+    per_run: tuple[RunPrePlayReport, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -171,9 +257,18 @@ class BCPrePlayReport:
             "main_tank": self.main_tank.to_dict(),
             "helpers": self.helpers.to_dict(),
             "excluded_post_death_return_ticks": self.excluded_post_death_return_ticks,
+            "excluded_wrong_place_ticks": self.excluded_wrong_place_ticks,
+            "excluded_dead_or_unconscious_ticks": self.excluded_dead_or_unconscious_ticks,
+            "playing_ticks": self.playing_ticks,
+            "excluded_playing_ticks": self.excluded_playing_ticks,
+            "excluded_playing_fraction": round(self.excluded_playing_fraction, 6),
+            "unusable": self.unusable,
+            "deaths": self.deaths,
             "bars": self.bars.to_dict(),
             "bars_passed": dict(self.bars_passed),
             "may_play": self.may_play,
+            "with_excluded": None if self.with_excluded is None else self.with_excluded.to_dict(),
+            "per_run": [r.to_dict() for r in self.per_run],
         }
 
 
@@ -266,26 +361,236 @@ def _copy_preds_with_mask(
     return out
 
 
+def is_dead_or_unconscious_obs(obs: Any) -> bool:
+    """True when the observation itself shows the character dead or unconscious at this tick."""
+    return bool(obs.self_state.posture == "Dead" or obs.self_state.unconscious)
+
+
+def compute_dead_or_unconscious_flags(frames: Sequence[Any]) -> list[bool]:
+    """Flag ticks where the observation itself shows the character dead or unconscious.
+
+    Strictly checks the observation at that moment (`posture == "Dead"` or `unconscious == True`).
+    Never flags the seconds before a death while the character is still alive and conscious.
+    """
+    return [is_dead_or_unconscious_obs(frame.obs) for frame in frames]
+
+
+def count_recording_deaths(frames: Sequence[Any]) -> int:
+    """Count `SelfDied` death events across all frames of one recording."""
+    return sum(1 for frame in frames for ev in frame.obs.events if ev.kind == "SelfDied")
+
+
+def compute_wrong_place_flags(
+    frames: Sequence[Any],
+    gap_offsets: Sequence[int] = (),
+    *,
+    min_pos_error: float = WRONG_PLACE_MIN_ERROR,
+    min_duration_ms: int = WRONG_PLACE_MIN_DURATION_MS,
+    max_clock_delta_ms: int = WRONG_PLACE_MAX_CLOCK_DELTA_MS,
+) -> list[bool]:
+    """Flag sustained stretches where a viewer sees another group member far from their position.
+
+    Found strictly from the recording alone (never from model answers), and tracked per viewer
+    AND per member seen (`(viewer, other_agent)`) so short blips of two members never add up.
+    A stretch is a contiguous run of a viewer's frames where that member is seen at
+    `>= min_pos_error`. A clean tick for that member, an unseen member, a change of zone, or a
+    recording gap ends the stretch, and pieces are never joined. When a stretch spans at least
+    `min_duration_ms` (`clock[last] - clock[first] >= 1,000 ms`), every tick in the stretch is
+    flagged, including its first second.
+    """
+    n = len(frames)
+    if n == 0:
+        return []
+    req_dur_ms = max(0, int(min_duration_ms))
+    flags = [False] * n
+    clock = _recording_clock_ms(frames)
+
+    def _flush_pair(runs: dict[tuple[int, int], list[int]], viewer_id: int, other_id: int) -> None:
+        run = runs.pop((viewer_id, other_id), None)
+        if run and (clock[run[-1]] - clock[run[0]]) >= req_dur_ms:
+            for idx in run:
+                flags[idx] = True
+
+    def _flush_viewer(runs: dict[tuple[int, int], list[int]], viewer_id: int) -> None:
+        for v_id, o_id in [k for k in runs if k[0] == viewer_id]:
+            _flush_pair(runs, v_id, o_id)
+
+    start = 0
+    for end in (*gap_offsets, n):
+        if end <= start:
+            start = end
+            continue
+        # Index every agent's own self position by `(zone, spawn_id, agent_id)` sorted by clock_ms.
+        pos_by_key: dict[tuple[str, int, int], list[tuple[int, tuple[float, float, float]]]] = (
+            defaultdict(list)
+        )
+        agents_in_span: set[int] = set()
+        for i in range(start, end):
+            frame = frames[i]
+            agent = int(frame.agent_id)
+            agents_in_span.add(agent)
+            obs = frame.obs
+            key = (str(obs.zone), int(obs.self_state.spawn_id), agent)
+            pos_by_key[key].append((clock[i], obs.self_state.pos))
+
+        if len(agents_in_span) < 2:
+            start = end
+            continue
+
+        # Sort timelines and group them by `(zone, spawn_id)` so lookup checks only other agents.
+        timelines_by_zone_spawn: dict[
+            tuple[str, int], list[tuple[int, list[int], list[tuple[float, float, float]]]]
+        ] = defaultdict(list)
+        for (zone, spawn_id, agent), pts in pos_by_key.items():
+            pts.sort(key=lambda item: item[0])
+            ts_list = [p[0] for p in pts]
+            pos_list = [p[1] for p in pts]
+            timelines_by_zone_spawn[(zone, spawn_id)].append((agent, ts_list, pos_list))
+
+        # Track consecutive wrong ticks per `(viewer, other_agent)` within one zone & gap span.
+        active_runs: dict[tuple[int, int], list[int]] = {}
+        active_zone: dict[int, str] = {}
+
+        for i in range(start, end):
+            frame = frames[i]
+            viewer = int(frame.agent_id)
+            obs = frame.obs
+            zone = str(obs.zone)
+            t_v = clock[i]
+
+            if active_zone.get(viewer) != zone:
+                _flush_viewer(active_runs, viewer)
+                active_zone[viewer] = zone
+
+            seen_members: list[tuple[int, tuple[float, float, float]]] = []
+            for gm in obs.group:
+                if gm.spawn_id is not None and gm.pos is not None:
+                    seen_members.append((int(gm.spawn_id), gm.pos))
+            for actor in obs.nearby:
+                if actor.is_group_member:
+                    seen_members.append((int(actor.spawn_id), actor.pos))
+
+            wrong_others: set[int] = set()
+            for seen_sid, seen_pos in seen_members:
+                candidates = timelines_by_zone_spawn.get((zone, seen_sid))
+                if not candidates:
+                    continue
+                for other_agent, ts_list, pos_list in candidates:
+                    if other_agent == viewer or other_agent in wrong_others:
+                        continue
+                    idx = bisect.bisect_left(ts_list, t_v)
+                    best_dt: int | None = None
+                    best_pos: tuple[float, float, float] | None = None
+                    for cand_idx in (idx - 1, idx):
+                        if 0 <= cand_idx < len(ts_list):
+                            dt = abs(ts_list[cand_idx] - t_v)
+                            if best_dt is None or dt < best_dt:
+                                best_dt = dt
+                                best_pos = pos_list[cand_idx]
+                    if (
+                        best_dt is not None
+                        and best_dt <= max_clock_delta_ms
+                        and best_pos is not None
+                        and math.dist(seen_pos, best_pos) >= min_pos_error
+                    ):
+                        wrong_others.add(other_agent)
+
+            # Any previously active member who is now clean or unseen ends its stretch.
+            for v_id, o_id in [
+                k for k in active_runs if k[0] == viewer and k[1] not in wrong_others
+            ]:
+                _flush_pair(active_runs, v_id, o_id)
+            for other_agent in wrong_others:
+                active_runs.setdefault((viewer, other_agent), []).append(i)
+
+        for v_id, o_id in list(active_runs):
+            _flush_pair(active_runs, v_id, o_id)
+        start = end
+    return flags
+
+
+def mask_excluded_ticks(
+    episodes: Sequence[PreparedEpisode],
+    ep_preds: Sequence[EpisodeActionPredictions],
+    *,
+    include_wrong_place: bool = True,
+    include_dead_or_unconscious: bool = True,
+) -> tuple[list[EpisodeActionPredictions], dict[str, int]]:
+    """Mask out post-death walk-back and (optionally) wrong-place & dead/unconscious ticks.
+
+    Returns `(masked_preds, counts)` with per-kind excluded tick counts and playing-tick totals.
+    """
+    if len(episodes) != len(ep_preds):
+        raise ValueError("episodes and ep_preds must have identical lengths")
+    keep_masks: list[np.ndarray] = []
+    post_death_cnt = 0
+    wrong_place_cnt = 0
+    dead_unconscious_cnt = 0
+    playing_ticks = 0
+    excluded_playing_ticks = 0
+
+    for ep, pred in zip(episodes, ep_preds, strict=True):
+        any_valid = (
+            pred.mode_valid | pred.ptr_valid | pred.atk_valid | pred.ab_valid | pred.pos_valid
+        )
+        ret = (
+            ep.post_death_return.astype(np.bool_, copy=False)
+            if ep.post_death_return is not None
+            else np.zeros(ep.length, dtype=np.bool_)
+        )
+        dead_u = (
+            ep.dead_or_unconscious.astype(np.bool_, copy=False)
+            if ep.dead_or_unconscious is not None
+            else np.zeros(ep.length, dtype=np.bool_)
+        )
+        wrong_p = (
+            ep.wrong_place.astype(np.bool_, copy=False)
+            if ep.wrong_place is not None
+            else np.zeros(ep.length, dtype=np.bool_)
+        )
+
+        post_death_cnt += int((ret & any_valid).sum())
+        playing = (~ret) & any_valid
+        playing_ticks += int(playing.sum())
+
+        dead_u_playing = dead_u & playing
+        wrong_p_playing = wrong_p & playing
+        dead_unconscious_cnt += int(dead_u_playing.sum())
+        wrong_place_cnt += int(wrong_p_playing.sum())
+
+        drop = ret.copy()
+        drop_playing = np.zeros(ep.length, dtype=np.bool_)
+        if include_dead_or_unconscious:
+            drop |= dead_u
+            drop_playing |= dead_u_playing
+        if include_wrong_place:
+            drop |= wrong_p
+            drop_playing |= wrong_p_playing
+        excluded_playing_ticks += int(drop_playing.sum())
+        keep_masks.append(~drop)
+
+    counts = {
+        "post_death_return": post_death_cnt,
+        "wrong_place": wrong_place_cnt,
+        "dead_or_unconscious": dead_unconscious_cnt,
+        "playing_ticks": playing_ticks,
+        "excluded_playing_ticks": excluded_playing_ticks,
+    }
+    return _copy_preds_with_mask(ep_preds, keep_masks), counts
+
+
 def mask_post_death_return(
     episodes: Sequence[PreparedEpisode],
     ep_preds: Sequence[EpisodeActionPredictions],
 ) -> tuple[list[EpisodeActionPredictions], int]:
     """Mask out post-death return ticks from all prediction validity arrays."""
-    if len(episodes) != len(ep_preds):
-        raise ValueError("episodes and ep_preds must have identical lengths")
-    keep_masks: list[np.ndarray] = []
-    excluded = 0
-    for ep, pred in zip(episodes, ep_preds, strict=True):
-        if ep.post_death_return is None:
-            keep_masks.append(np.ones(ep.length, dtype=np.bool_))
-            continue
-        ret = ep.post_death_return.astype(np.bool_, copy=False)
-        any_valid = (
-            pred.mode_valid | pred.ptr_valid | pred.atk_valid | pred.ab_valid | pred.pos_valid
-        )
-        excluded += int((ret & any_valid).sum())
-        keep_masks.append(~ret)
-    return _copy_preds_with_mask(ep_preds, keep_masks), excluded
+    masked, counts = mask_excluded_ticks(
+        episodes,
+        ep_preds,
+        include_wrong_place=False,
+        include_dead_or_unconscious=False,
+    )
+    return masked, counts["post_death_return"]
 
 
 def filter_preds_by_role(
@@ -336,6 +641,7 @@ def compute_locomotion_change_metrics(
             (ep.locomotion_mode[1:] != ep.locomotion_mode[:-1])
             & (~ep.recurrent_reset[1:])
             & pred.mode_valid[1:]
+            & pred.mode_valid[:-1]
         )
         if ep.post_death_return is not None:
             change[1:] &= (~ep.post_death_return[1:]) & (~ep.post_death_return[:-1])
@@ -425,6 +731,38 @@ def _event_window_summary(metric: ActionClassMetrics | None) -> EventWindowSumma
     )
 
 
+def compute_auto_attack_misses_on_target_change_tick(
+    episodes: Sequence[PreparedEpisode],
+    ep_preds: Sequence[EpisodeActionPredictions],
+) -> int:
+    """Count auto-attack misses falling on the same tick as a missed or extra target change.
+
+    Informational only (does not alter any bar): captures both missed switches where the rule
+    also emitted `AttackOff` and extra switches where the target-change barrier masked `AttackOn`.
+    """
+    coupled = 0
+    for ep, pred in zip(episodes, ep_preds, strict=True):
+        atk_miss = pred.atk_valid & (ep.auto_attack != 0) & (pred.atk_pred != ep.auto_attack)
+        if not bool(atk_miss.any()):
+            continue
+        for t in np.where(atk_miss)[0]:
+            ti = int(t)
+            if not bool(pred.ptr_valid[ti]):
+                continue
+            true_ptr = int(ep.target_ptr[ti])
+            pred_ptr = int(pred.ptr_pred[ti])
+            if true_ptr > 0:
+                if ep.target_positive_mask is not None and bool(ep.target_positive_mask[ti].any()):
+                    missed_change = not bool(ep.target_positive_mask[ti, pred_ptr])
+                else:
+                    missed_change = pred_ptr != true_ptr
+                if missed_change:
+                    coupled += 1
+            elif pred_ptr > 0:
+                coupled += 1
+    return coupled
+
+
 def _build_role_grade(
     episodes: Sequence[PreparedEpisode],
     role_preds: Sequence[EpisodeActionPredictions],
@@ -461,6 +799,7 @@ def _build_role_grade(
     atk_rec = (atk_tp / atk_sup) if atk_sup > 0 else None
     atk_extra_rate = (atk_fp / atk_prd) if atk_prd > 0 else None
     atk_flip_streak = compute_auto_attack_max_flip_streak(episodes, role_preds)
+    atk_coupled = compute_auto_attack_misses_on_target_change_tick(episodes, role_preds)
 
     return RoleActionGrade(
         exact=exact,
@@ -485,6 +824,7 @@ def _build_role_grade(
         auto_attack_recall=atk_rec,
         auto_attack_extra_rate=atk_extra_rate,
         auto_attack_max_flip_streak=atk_flip_streak,
+        auto_attack_misses_on_target_change_tick=atk_coupled,
     )
 
 
@@ -569,17 +909,13 @@ def _may_play_from_bars(bars_passed: dict[str, bool | None]) -> bool:
     return any(v is True for v in individual) and all(v is not False for v in individual)
 
 
-def compute_preplay_grading_report(
+def _grade_snapshot(
     episodes: Sequence[PreparedEpisode],
-    ep_preds: Sequence[EpisodeActionPredictions],
-    *,
-    bars: PrePlayQualityBars = DEFAULT_PREPLAY_QUALITY_BARS,
-) -> BCPrePlayReport:
-    """Compute the full choice-only, role-split pre-play grading report."""
-    masked_preds, excluded_ticks = mask_post_death_return(episodes, ep_preds)
+    masked_preds: Sequence[EpisodeActionPredictions],
+    bars: PrePlayQualityBars,
+) -> PrePlayGradeSnapshot:
     rule_preds = build_rule_target_predictions(episodes, masked_preds)
     gtm = compute_gameplay_target_metrics(episodes, masked_preds, baseline_preds=rule_preds)
-
     tank_preds = filter_preds_by_role(episodes, masked_preds, {ROLE_CODE_MAIN_TANK})
     helper_preds = filter_preds_by_role(episodes, masked_preds, {ROLE_CODE_MELEE_DPS})
 
@@ -590,14 +926,119 @@ def compute_preplay_grading_report(
     bars_passed = evaluate_preplay_quality_bars(
         all_grade, tank_grade, bars, helpers_grade=helper_grade
     )
-    return BCPrePlayReport(
+    return PrePlayGradeSnapshot(
         all=all_grade,
         main_tank=tank_grade,
         helpers=helper_grade,
-        excluded_post_death_return_ticks=excluded_ticks,
-        bars=bars,
         bars_passed=bars_passed,
         may_play=_may_play_from_bars(bars_passed),
+    )
+
+
+def _compute_run_report(
+    name: str,
+    episodes: Sequence[PreparedEpisode],
+    ep_preds: Sequence[EpisodeActionPredictions],
+    bars: PrePlayQualityBars,
+) -> RunPrePlayReport:
+    masked_without, counts_without = mask_excluded_ticks(
+        episodes,
+        ep_preds,
+        include_wrong_place=True,
+        include_dead_or_unconscious=True,
+    )
+    masked_with, _ = mask_excluded_ticks(
+        episodes,
+        ep_preds,
+        include_wrong_place=False,
+        include_dead_or_unconscious=False,
+    )
+    snap_without = _grade_snapshot(episodes, masked_without, bars)
+    snap_with = _grade_snapshot(episodes, masked_with, bars)
+    playing = counts_without["playing_ticks"]
+    excl_playing = counts_without["excluded_playing_ticks"]
+    frac = (excl_playing / playing) if playing > 0 else 0.0
+    unusable = playing > 0 and frac > MAX_USABLE_EXCLUDED_PLAYING_FRACTION
+    deaths = max((ep.recording_deaths for ep in episodes), default=0)
+    return RunPrePlayReport(
+        name=name,
+        deaths=deaths,
+        playing_ticks=playing,
+        excluded_post_death_return_ticks=counts_without["post_death_return"],
+        excluded_wrong_place_ticks=counts_without["wrong_place"],
+        excluded_dead_or_unconscious_ticks=counts_without["dead_or_unconscious"],
+        excluded_playing_ticks=excl_playing,
+        excluded_playing_fraction=frac,
+        unusable=unusable,
+        without_excluded=snap_without,
+        with_excluded=snap_with,
+    )
+
+
+def compute_preplay_grading_report(
+    episodes: Sequence[PreparedEpisode],
+    ep_preds: Sequence[EpisodeActionPredictions],
+    *,
+    bars: PrePlayQualityBars = DEFAULT_PREPLAY_QUALITY_BARS,
+) -> BCPrePlayReport:
+    """Compute the full choice-only, role-split pre-play grading report.
+
+    The deciding verdict (`all`, `main_tank`, `helpers`, `bars_passed`, `may_play`) excludes
+    post-death walk-back, wrong-place viewer ticks, and dead/unconscious observation ticks.
+    `with_excluded` keeps wrong-place and dead/unconscious ticks in for side-by-side comparison.
+    """
+    masked_without, counts_without = mask_excluded_ticks(
+        episodes,
+        ep_preds,
+        include_wrong_place=True,
+        include_dead_or_unconscious=True,
+    )
+    masked_with, _ = mask_excluded_ticks(
+        episodes,
+        ep_preds,
+        include_wrong_place=False,
+        include_dead_or_unconscious=False,
+    )
+    snap_without = _grade_snapshot(episodes, masked_without, bars)
+    snap_with = _grade_snapshot(episodes, masked_with, bars)
+
+    # Group episodes by recording label (preserving insertion order) for per-run summaries.
+    grouped_idx: dict[str, list[int]] = {}
+    for idx, ep in enumerate(episodes):
+        rname = ep.recording_name or "recording"
+        grouped_idx.setdefault(rname, []).append(idx)
+
+    per_run_list: list[RunPrePlayReport] = []
+    for rname, idxs in grouped_idx.items():
+        sub_eps = [episodes[i] for i in idxs]
+        sub_preds = [ep_preds[i] for i in idxs]
+        per_run_list.append(_compute_run_report(rname, sub_eps, sub_preds, bars))
+
+    playing = counts_without["playing_ticks"]
+    excl_playing = counts_without["excluded_playing_ticks"]
+    frac = (excl_playing / playing) if playing > 0 else 0.0
+    unusable = (playing > 0 and frac > MAX_USABLE_EXCLUDED_PLAYING_FRACTION) or any(
+        r.unusable for r in per_run_list
+    )
+    total_deaths = sum(r.deaths for r in per_run_list)
+
+    return BCPrePlayReport(
+        all=snap_without.all,
+        main_tank=snap_without.main_tank,
+        helpers=snap_without.helpers,
+        excluded_post_death_return_ticks=counts_without["post_death_return"],
+        excluded_wrong_place_ticks=counts_without["wrong_place"],
+        excluded_dead_or_unconscious_ticks=counts_without["dead_or_unconscious"],
+        playing_ticks=playing,
+        excluded_playing_ticks=excl_playing,
+        excluded_playing_fraction=frac,
+        unusable=unusable,
+        deaths=total_deaths,
+        bars=bars,
+        bars_passed=snap_without.bars_passed,
+        may_play=snap_without.may_play and (not unusable),
+        with_excluded=snap_with,
+        per_run=tuple(per_run_list),
     )
 
 
@@ -632,14 +1073,28 @@ def format_preplay_grading_comparison(
     lines: list[str] = []
     if train is not None:
         lines.append(
-            f"Pre-play BC grading (excluded post-death return ticks: "
-            f"heldout={heldout.excluded_post_death_return_ticks}, "
-            f"train={train.excluded_post_death_return_ticks}):"
+            "Pre-play BC grading (without left-out ticks decides; "
+            f"heldout left-out: post_death_return={heldout.excluded_post_death_return_ticks}, "
+            f"wrong_place={heldout.excluded_wrong_place_ticks}, "
+            f"dead_or_unconscious={heldout.excluded_dead_or_unconscious_ticks} "
+            f"[{100.0 * heldout.excluded_playing_fraction:.1f}% of {heldout.playing_ticks} "
+            f"playing ticks], deaths={heldout.deaths}; "
+            f"train left-out: post_death_return={train.excluded_post_death_return_ticks}, "
+            f"wrong_place={train.excluded_wrong_place_ticks}, "
+            f"dead_or_unconscious={train.excluded_dead_or_unconscious_ticks}):"
         )
     else:
         lines.append(
-            f"Pre-play BC grading (excluded post-death return ticks: "
-            f"heldout={heldout.excluded_post_death_return_ticks}):"
+            "Pre-play BC grading (without left-out ticks decides; "
+            f"heldout left-out: post_death_return={heldout.excluded_post_death_return_ticks}, "
+            f"wrong_place={heldout.excluded_wrong_place_ticks}, "
+            f"dead_or_unconscious={heldout.excluded_dead_or_unconscious_ticks} "
+            f"[{100.0 * heldout.excluded_playing_fraction:.1f}% of {heldout.playing_ticks} "
+            f"playing ticks], deaths={heldout.deaths}):"
+        )
+    if heldout.unusable:
+        lines.append(
+            "  WARNING: held-out set has an UNUSABLE run (>10% of playing ticks left out)."
         )
 
     def _row(label: str, h_str: str, t_str: str | None = None, bar_str: str = "") -> None:
@@ -710,6 +1165,17 @@ def format_preplay_grading_comparison(
             f"{name}:auto_attack_flip_streak",
             f"{hg.auto_attack_max_flip_streak} ticks",
             None if tg is None else f"{tg.auto_attack_max_flip_streak} ticks",
+        )
+        _row(
+            f"{name}:atk_miss_on_tgt_change",
+            f"{hg.auto_attack_misses_on_target_change_tick}/"
+            f"{max(0, hg.auto_attack_support - hg.auto_attack_tp)} misses",
+            None
+            if tg is None
+            else (
+                f"{tg.auto_attack_misses_on_target_change_tick}/"
+                f"{max(0, tg.auto_attack_support - tg.auto_attack_tp)} misses"
+            ),
         )
         for mode in LOCOMOTION_MODES:
             key = f"loco:{mode}"
@@ -816,13 +1282,55 @@ def format_preplay_grading_comparison(
         lines.append(f"    {name:28s} {words[ok]}{detail}")
     unmeasurable = not_measurable_bars(heldout)
     has_failure = any(v is False for k, v in heldout.bars_passed.items() if k != "passed_all")
-    if heldout.may_play:
+    if heldout.unusable:
+        play_note = "NO (UNUSABLE: >10% of playing ticks left out in at least one run)"
+    elif heldout.may_play:
         play_note = "YES (some bars not measurable; does not stop play)" if unmeasurable else "YES"
     elif has_failure:
         play_note = "NO (at least one measurable bar FAILED)"
     else:
         play_note = "NO (no bar could be measured)"
     lines.append(f"    {'may_play':28s} {play_note}")
+
+    def _fmt_snap_line(snap: PrePlayGradeSnapshot) -> str:
+        choice_s = _fmt_ratio(snap.all.target_choice_tp, snap.all.target_choice_support)
+        chg_s = _fmt_ratio(
+            snap.main_tank.target_change_matched, snap.main_tank.target_change_support
+        )
+        taunt_s = _fmt_ev(snap.all.taunt_1s)
+        atk_s = _fmt_ratio(
+            snap.all.auto_attack_tp,
+            snap.all.auto_attack_support,
+            extra=snap.all.auto_attack_extra,
+            pred=snap.all.auto_attack_predicted,
+        )
+        coupled = snap.all.auto_attack_misses_on_target_change_tick
+        return (
+            f"choice={choice_s} | tank_chg={chg_s} | taunt={taunt_s} | "
+            f"atk={atk_s} (on_tgt_chg={coupled})"
+        )
+
+    if heldout.with_excluded is not None:
+        we = heldout.with_excluded
+        lines.append(
+            "  Together WITH left-out wrong-place & dead/unconscious ticks (info only; "
+            f"without decides, may_play_with={we.may_play}):"
+        )
+        lines.append(f"    all: {_fmt_snap_line(we)}")
+
+    if heldout.per_run:
+        lines.append("  Per-run summary (deaths, left-out ticks by kind, without vs with):")
+        for run in heldout.per_run:
+            status = "UNUSABLE (>10%)" if run.unusable else "usable"
+            lines.append(
+                f"    {run.name} [deaths={run.deaths}, {status}, "
+                f"left-out: wrong_place={run.excluded_wrong_place_ticks}, "
+                f"dead_or_unconscious={run.excluded_dead_or_unconscious_ticks}, "
+                f"post_death_return={run.excluded_post_death_return_ticks} "
+                f"({100.0 * run.excluded_playing_fraction:.1f}% of {run.playing_ticks} playing)]"
+            )
+            lines.append(f"      without (decides): {_fmt_snap_line(run.without_excluded)}")
+            lines.append(f"      with (info):       {_fmt_snap_line(run.with_excluded)}")
 
     if combined is not None and unmeasurable:
         lines.append(
