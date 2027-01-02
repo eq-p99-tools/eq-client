@@ -647,6 +647,21 @@ impl AgentController {
         watching: bool,
         observe: impl FnOnce(&crate::AgentObservation, &[(u16, u64)]),
     ) -> Result<Beat, ObservationGap> {
+        self.beat_with_decision(frame, watching, observe, || {})
+    }
+
+    /// Like [`Self::beat_watching_pulls`], with a notice immediately after
+    /// the built-in policy chooses its reply and before dispatch can queue it.
+    ///
+    /// # Errors
+    /// Returns the same observation gaps as [`Self::beat`].
+    pub fn beat_with_decision<R: Into<crate::ModelRadius>>(
+        &mut self,
+        frame: SimulationFrame<'_, R>,
+        watching: bool,
+        observe: impl FnOnce(&crate::AgentObservation, &[(u16, u64)]),
+        decided: impl FnOnce(),
+    ) -> Result<Beat, ObservationGap> {
         self.goals.pull_candidates = watching.then(Vec::new);
         let now = frame.observation.now;
         let world = frame.world;
@@ -702,6 +717,7 @@ impl AgentController {
             self.heuristic.mana_rest =
                 self.goals.mana.is_some() && self.goals.active() != self.goals.base();
             let reply = self.heuristic.reply(&step);
+            decided();
             let mut sink = self.dispatch.frame(
                 world,
                 &mut self.evidence,

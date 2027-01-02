@@ -561,6 +561,29 @@ movement. Observations still use the position accepted by the session.
 ma-headless --eq-dir <installation> --policy ipc://127.0.0.1:5000 --disconnect-camp-secs 30
 ```
 
+### Measure built-in fighter decisions
+
+With `--policy heuristic`, add `--decision-timings fighter.csv` to reserve a
+new file. The default is off. Each actual built-in decision gets one row
+with its slot, tick ID and nanoseconds from one monotonic run clock.
+
+| Column | Measurement |
+| --- | --- |
+| `drained_ns` | Last event drained for this slot that supplied a world update. Reused until another arrives, empty before the first. |
+| `decided_ns` | The policy chose a reply, before local validation or dispatch. |
+| `queued_ns` | The last successful command enqueue during that dispatch, empty if none. |
+
+`outcome` is `queued`, `refused`, `mixed` or `no_command`. The final two
+columns count queue acceptances and refusals (full or disconnected).
+Local validation may stop a command before the queue. Steering may
+produce movement in a later frame. Neither produces an enqueue time for
+that decision. The log stops at the host queue. It cannot measure worker
+delay, a socket write or server acceptance.
+
+There are no names, chat or command payloads. Up to 2,097,152 rows stay in
+memory until shutdown. Overflow or a write error fails the run. A crash
+can leave an empty file.
+
 ### Measure loopback latency
 
 Add `--ipc-timings client.csv` to an IPC run to reserve a new file. By
