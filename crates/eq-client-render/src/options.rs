@@ -167,7 +167,7 @@ pub(crate) fn toggle(
 ) {
     let mut flip = |toggle| {
         if let Toggle::Qol(fix) = toggle
-            && state.forced(fix)
+            && (state.forced(fix) || state.held(fix))
         {
             return;
         }

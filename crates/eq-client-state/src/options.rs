@@ -44,6 +44,9 @@ pub struct OptionsState {
     /// Quality-of-life settings this run keeps on for every character,
     /// whatever their saved choice (`--force-qol`, for test runs).
     forced_qol: Vec<eq_client_core::qol::Fix>,
+    /// Settings this run keeps off for every character: the graphics card
+    /// can't draw them.
+    held_off: Vec<eq_client_core::qol::Fix>,
     /// Saved choices beneath this run's overrides, for the current profile.
     forced_base: eq_client_core::qol::Settings,
 }
@@ -74,6 +77,7 @@ impl OptionsState {
             chosen: None,
             track_filter: defaults.track_filter,
             forced_qol: Vec::new(),
+            held_off: Vec::new(),
             forced_base: defaults.qol,
         }
     }
@@ -99,7 +103,23 @@ impl OptionsState {
         self
     }
 
-    /// The options `text` gives, over the defaults, with forced fixes on.
+    /// Keeps `fixes` off for this run, whatever the saved choice or a forced
+    /// one: the graphics card can't draw them. The saved choice stays.
+    pub fn hold_off(&mut self, fixes: &[eq_client_core::qol::Fix]) {
+        let unforced = self.persisted_options();
+        self.held_off = fixes.to_vec();
+        self.forced_base = unforced.qol;
+        self.options = self.with_forced(unforced);
+    }
+
+    /// Whether `fix` is kept off for every character, whatever their saved
+    /// choice.
+    pub fn held(&self, fix: eq_client_core::qol::Fix) -> bool {
+        self.held_off.contains(&fix)
+    }
+
+    /// The options `text` gives, over the defaults, as this run overrides
+    /// them.
     pub fn read(&self, text: &str) -> Options {
         self.with_forced(Options::read(text, self.defaults))
     }
@@ -108,12 +128,16 @@ impl OptionsState {
         for fix in &self.forced_qol {
             options.qol.set(*fix, true);
         }
+        for fix in &self.held_off {
+            options.qol.set(*fix, false);
+        }
         options
     }
 
     /// Launch overrides affect presentation/session choices, never the file.
     fn persisted_options(&self) -> Options {
-        persisted(self.options, &self.forced_qol, &self.forced_base)
+        let overridden = self.forced_qol.iter().chain(&self.held_off);
+        persisted(self.options, overridden, &self.forced_base)
     }
 
     /// For a test: the options in effect are `profile`'s, as after their
@@ -237,6 +261,7 @@ pub fn persist(
         options,
         store,
         forced_qol,
+        held_off,
         forced_base,
         ..
     } = state.bypass_change_detection();
@@ -245,7 +270,7 @@ pub fn persist(
         (settings.0.settings_directory.as_ref(), profile.key_ref()),
         real.now(),
         changed,
-        || Some(persisted(*options, forced_qol, forced_base).text()),
+        || Some(persisted(*options, forced_qol.iter().chain(&*held_off), forced_base).text()),
     );
     let Some(found) = found else {
         return;
@@ -267,13 +292,13 @@ pub fn persist(
     state.store.keep_lines(unknown);
 }
 
-/// `options` as the player saved them, beneath this run's forced settings.
-fn persisted(
+/// `options` as the player saved them, beneath this run's overrides.
+fn persisted<'a>(
     mut options: Options,
-    forced: &[eq_client_core::qol::Fix],
+    overridden: impl Iterator<Item = &'a eq_client_core::qol::Fix>,
     base: &eq_client_core::qol::Settings,
 ) -> Options {
-    for fix in forced {
+    for fix in overridden {
         options.qol.set(*fix, base.on(*fix));
     }
     options

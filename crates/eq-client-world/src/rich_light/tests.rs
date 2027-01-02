@@ -729,3 +729,17 @@ fn the_glow_stays_through_a_zone_change_and_goes_only_with_the_option() {
     app.update();
     assert!(!glowing(&mut app));
 }
+
+#[test]
+fn a_card_that_cant_draw_rich_lighting_gets_no_rich_surface_for_shadows_either() {
+    let (mut app, _, _) = zone(1);
+    {
+        let mut options = app.world_mut().resource_mut::<OptionsState>();
+        options.hold_off(&[eq_client_core::qol::Fix::RichLighting]);
+        options.options.presentation.shadows = true;
+        options.options.presentation.shadow_clip = 100;
+    }
+    app.update();
+    app.update();
+    assert!(app.world().resource::<Assets<RichMaterial>>().is_empty());
+}
