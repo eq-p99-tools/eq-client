@@ -7,7 +7,14 @@ import asyncio
 import pytest
 
 from eq_chat_discord.host import HostUnavailable, ModelAnswer
-from eq_chat_discord.service import ASLEEP_TEXT, ChatService, SceneError
+from eq_chat_discord.models import MAX_ANSWER_LENGTH, MAX_MODEL_LINE_LENGTH
+from eq_chat_discord.service import (
+    ASLEEP_TEXT,
+    RATE_LIMIT_TEXT,
+    ChatService,
+    RateLimitError,
+    SceneError,
+)
 from tests.helpers import OPTIONS, FakeHost, make_service
 
 
@@ -217,8 +224,12 @@ def test_two_threads_do_not_mix_scenes_or_lines() -> None:
     assert host.scene_for(1)["character"] == second_character.to_dict()
     assert host.scene_for(1)["scenario"] == "a quiet camp in the woods"
     assert host.scene_for(1)["channel"] == "say"
-    assert host.lines_for(0) == [{"who": "Aedan", "channel": "group", "text": "alpha only"}]
-    assert host.lines_for(1) == [{"who": "Bryn", "channel": "say", "text": "beta only"}]
+    assert host.lines_for(0) == [
+        {"who": "Aedan", "kind": "player", "channel": "group", "text": "alpha only"}
+    ]
+    assert host.lines_for(1) == [
+        {"who": "Bryn", "kind": "player", "channel": "say", "text": "beta only"}
+    ]
     assert [line["text"] for line in host.lines_for(2)] == [
         "alpha only",
         "first thread answer",
@@ -250,7 +261,9 @@ def test_only_last_fifteen_lines_are_sent() -> None:
     assert [line["text"] for line in host.lines_for(19)] == [
         f"line {number}" for number in range(6, 21)
     ]
-    assert all(set(line) == {"who", "channel", "text"} for line in host.lines_for(19))
+    assert all(
+        set(line) == {"who", "kind", "channel", "text"} for line in host.lines_for(19)
+    )
 
 
 def test_one_answer_at_a_time() -> None:
@@ -367,10 +380,11 @@ def test_scene_commands_settings_events_and_reset() -> None:
     assert host.lines_for(0) == [
         {
             "who": "Event",
+            "kind": "event",
             "channel": "ooc",
             "text": "two goblins come down the stairs",
         },
-        {"who": "Aedan", "channel": "ooc", "text": "look out"},
+        {"who": "Aedan", "kind": "player", "channel": "ooc", "text": "look out"},
     ]
 
     service.reset_scene(100)
@@ -403,3 +417,246 @@ def test_event_validation() -> None:
         service.add_event(100, "   ")
     with pytest.raises(SceneError):
         service.add_event(100, "x" * 301)
+
+
+def test_line_kind_does_not_depend_on_who_or_character_name() -> None:
+    host = FakeHost([ModelAnswer.says("agent line")])
+    service = make_service(host)
+    service.start_scene(100)
+    service.add_event(100, "two goblins enter")
+    first = asyncio.run(
+        service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=1,
+            author_name="Event",
+            text="hello",
+        )
+    )
+    second = asyncio.run(
+        service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=2,
+            author_name=OPTIONS.characters[0].name,
+            text="again",
+        )
+    )
+
+    assert first.kind == "reply"
+    assert second.kind == "silence"
+    lines = host.lines_for(1)
+    assert lines[0] == {
+        "who": "Event",
+        "kind": "event",
+        "channel": "group",
+        "text": "two goblins enter",
+    }
+    assert lines[1] == {
+        "who": "Event",
+        "kind": "player",
+        "channel": "group",
+        "text": "hello",
+    }
+    assert lines[2] == {
+        "who": OPTIONS.characters[0].name,
+        "kind": "agent",
+        "channel": "group",
+        "text": "agent line",
+    }
+    assert lines[3] == {
+        "who": OPTIONS.characters[0].name,
+        "kind": "player",
+        "channel": "group",
+        "text": "again",
+    }
+
+
+def test_model_lines_are_cut_at_500_and_answers_at_1900() -> None:
+    host = FakeHost([ModelAnswer.says("b" * 2500)])
+    service = make_service(host)
+    service.start_scene(100)
+    first = asyncio.run(
+        service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=1,
+            author_name="Aedan",
+            text="a" * 700,
+        )
+    )
+    asyncio.run(
+        service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=2,
+            author_name="Bryn",
+            text="next",
+        )
+    )
+
+    assert MAX_MODEL_LINE_LENGTH == 500
+    assert MAX_ANSWER_LENGTH == 1900
+    assert first.kind == "reply"
+    assert first.text == "b" * 1900
+    assert host.lines_for(0)[0]["text"] == "a" * 500
+    second_request_lines = host.lines_for(1)
+    assert second_request_lines[0]["text"] == "a" * 500
+    assert second_request_lines[1] == {
+        "who": OPTIONS.characters[0].name,
+        "kind": "agent",
+        "channel": "group",
+        "text": "b" * 500,
+    }
+    assert second_request_lines[2]["text"] == "next"
+
+
+def test_reset_while_model_is_thinking_drops_old_answer() -> None:
+    async def run() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class GatedHost(FakeHost):
+            async def reply(
+                self,
+                scene: dict[str, object],
+                lines: list[dict[str, str]],
+            ) -> ModelAnswer:
+                started.set()
+                await release.wait()
+                return await super().reply(scene, lines)
+
+        host = GatedHost([ModelAnswer.says("late answer")])
+        service = make_service(host)
+        service.start_scene(100)
+        task = asyncio.create_task(
+            service.handle_message(
+                guild_id=1,
+                parent_channel_id=10,
+                thread_id=100,
+                author_id=1,
+                author_name="Aedan",
+                text="old scene line",
+            )
+        )
+        await started.wait()
+        service.reset_scene(100)
+        release.set()
+        outcome = await task
+
+        assert outcome.kind == "ignored"
+        follow_up = await service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=2,
+            author_name="Bryn",
+            text="new scene line",
+        )
+        assert follow_up.kind == "silence"
+        assert [line["text"] for line in host.lines_for(1)] == ["new scene line"]
+
+    asyncio.run(run())
+
+
+def test_character_and_channel_snapshot_while_model_is_thinking() -> None:
+    async def run() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class GatedHost(FakeHost):
+            async def reply(
+                self,
+                scene: dict[str, object],
+                lines: list[dict[str, str]],
+            ) -> ModelAnswer:
+                started.set()
+                await release.wait()
+                return await super().reply(scene, lines)
+
+        old_character = OPTIONS.characters[0]
+        new_character = OPTIONS.characters[1]
+        host = GatedHost([ModelAnswer.says("old answer")])
+        service = make_service(host)
+        service.start_scene(100)
+        service.set_character(100, old_character.name)
+        service.set_channel(100, "group")
+        task = asyncio.create_task(
+            service.handle_message(
+                guild_id=1,
+                parent_channel_id=10,
+                thread_id=100,
+                author_id=1,
+                author_name="Aedan",
+                text="hello",
+            )
+        )
+        await started.wait()
+        service.set_character(100, new_character.name)
+        service.set_channel(100, "say")
+        release.set()
+        outcome = await task
+
+        assert outcome.kind == "reply"
+        assert outcome.text == "old answer"
+        await service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=2,
+            author_name="Bryn",
+            text="after change",
+        )
+        lines = host.lines_for(1)
+        assert lines[0] == {
+            "who": "Aedan",
+            "kind": "player",
+            "channel": "group",
+            "text": "hello",
+        }
+        assert lines[1] == {
+            "who": old_character.name,
+            "kind": "agent",
+            "channel": "group",
+            "text": "old answer",
+        }
+        assert lines[2] == {
+            "who": "Bryn",
+            "kind": "player",
+            "channel": "say",
+            "text": "after change",
+        }
+
+    asyncio.run(run())
+
+
+def test_scene_start_counts_against_rate_limit() -> None:
+    now = [0.0]
+    service = make_service(
+        FakeHost(),
+        per_user_per_minute=1,
+        clock=lambda: now[0],
+    )
+    service.start_scene(100, author_id=7)
+    with pytest.raises(RateLimitError):
+        service.start_scene(101, author_id=7)
+    message_outcome = asyncio.run(
+        service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=7,
+            author_name="Aedan",
+            text="too fast",
+        )
+    )
+    assert message_outcome.kind == "rate_limited"
+    assert RATE_LIMIT_TEXT == "You are talking too fast. Wait a moment and try again."
+    assert not service.has_scene(101)
+    now[0] = 61.0
+    service.start_scene(101, author_id=7)
+    assert service.has_scene(101)

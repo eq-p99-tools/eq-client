@@ -13,6 +13,7 @@ from eq_chat_discord.config import Config
 from eq_chat_discord.service import (
     ASLEEP_TEXT,
     RATE_LIMIT_REACTION,
+    RATE_LIMIT_TEXT,
     SILENCE_REACTION,
     ChatService,
     MessageOutcome,
@@ -21,10 +22,20 @@ from eq_chat_discord.service import (
 
 logger = logging.getLogger(__name__)
 EMPTY_ALLOWED_MENTIONS = discord.AllowedMentions.none()
+SCENE_START_MESSAGE = (
+    "Scene started. You are talking to a computer model here; "
+    "the bot does not save what you write. Write normally in this thread to talk, "
+    "or set the scene with /zone, /character, /scenario, /channel and /event. "
+    "Use /scene show or /scene reset."
+)
 
 
 def send_kwargs(text: str) -> dict[str, object]:
     return {"content": text, "allowed_mentions": EMPTY_ALLOWED_MENTIONS}
+
+
+def message_text_for_model(message: discord.Message) -> str:
+    return message.clean_content
 
 
 def scene_thread_name(service: ChatService) -> str:
@@ -41,7 +52,7 @@ def reaction_for_outcome(outcome: MessageOutcome) -> str | None:
 
 
 def build_bot(config: Config, service: ChatService) -> commands.Bot:
-    intents = discord.Intents.default()
+    intents = discord.Intents.none()
     intents.guilds = True
     intents.guild_messages = True
     intents.message_content = True
@@ -88,7 +99,7 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
             await refuse(interaction, str(exc))
             return
         await interaction.response.send_message(
-            success, ephemeral=True, allowed_mentions=EMPTY_ALLOWED_MENTIONS
+            success, ephemeral=False, allowed_mentions=EMPTY_ALLOWED_MENTIONS
         )
 
     zone_choices = [app_commands.Choice(name=zone, value=zone) for zone in service.options.zones]
@@ -122,7 +133,8 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
         channel = message.channel
         if not isinstance(channel, discord.Thread):
             return
-        if not message.content.strip():
+        text = message_text_for_model(message)
+        if not text.strip():
             return
         try:
             outcome = await service.handle_message(
@@ -131,7 +143,7 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
                 thread_id=channel.id,
                 author_id=message.author.id,
                 author_name=message.author.display_name,
-                text=message.content,
+                text=text,
             )
         except Exception as exc:  # keep the event loop alive; never log message text
             logger.warning("message handling failed: %s", type(exc).__name__)
@@ -165,6 +177,9 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
         if not isinstance(channel, discord.TextChannel):
             await refuse(interaction, "A scene needs a normal text channel.")
             return
+        if not service.take_rate_limit(interaction.user.id):
+            await refuse(interaction, RATE_LIMIT_TEXT)
+            return
         await interaction.response.defer()
         try:
             thread = await channel.create_thread(
@@ -181,13 +196,7 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
             )
             return
         service.start_scene(thread.id)
-        await thread.send(
-            **send_kwargs(
-                "Scene started. Write here to talk to the agent, or set it up with "
-                "/zone, /character, /scenario, /channel and /event. "
-                "Use /scene show or /scene reset."
-            )
-        )
+        await thread.send(**send_kwargs(SCENE_START_MESSAGE))
         await interaction.followup.send(
             f"Scene started: {thread.mention}", allowed_mentions=EMPTY_ALLOWED_MENTIONS
         )
@@ -257,10 +266,11 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
         preset: str | None = None,
         text: str | None = None,
     ) -> None:
+        scenario_label = preset if preset is not None else (text or "").strip()
         await apply_setting(
             interaction,
             lambda thread_id: service.set_scenario(thread_id, preset=preset, text=text),
-            "Scenario updated.",
+            f"Scenario set to {scenario_label}.",
         )
 
     @bot.tree.command(name="channel", description="Set the chat channel for this scene")
@@ -290,4 +300,5 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
             f"**Event:** {event_text}", allowed_mentions=EMPTY_ALLOWED_MENTIONS
         )
 
+    bot.tree.copy_global_to(guild=discord.Object(id=config.guild_id))
     return bot

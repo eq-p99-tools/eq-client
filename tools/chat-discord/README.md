@@ -30,25 +30,38 @@ Request body:
     "channel": "group"
   },
   "lines": [
-    {"who": "Aedan", "channel": "group", "text": "anyone know the spawn?"}
+    {
+      "who": "Aedan",
+      "kind": "player",
+      "channel": "group",
+      "text": "anyone know the spawn?"
+    }
   ]
 }
 ```
 
-- `lines` is oldest first and holds **at most 15** lines: human messages, model
-  replies (with `who` set to the character name), and `/event` lines (with
-  `who` set to `"Event"`). Every line has exactly `who`, `channel` and `text`.
+- `lines` is oldest first and holds **at most 15** lines. Every line has exactly
+  `who`, `kind`, `channel` and `text`.
+- `kind` says who made the line, independent of the display name: `player` for a
+  person's Discord message, `agent` for a model reply (`who` is the character
+  name), and `event` for an `/event` line (`who` is `"Event"`). A player can be
+  named `Event` or the same as the character without changing the kind.
 - `channel` in both the scene and the lines is one of `group`, `guild`, `say`,
   `ooc`, `tell`.
-- The answer is either `{"text": "…"}` or `{"silence": true}`.
-- Any connection error, timeout, non-200 status or malformed answer counts as the
-  model host being off. The bot sends `The agent is asleep right now` in the
-  thread. `{"silence": true}` puts a small `👀` reaction on the triggering message.
+- Each line's `text` sent to the model is cut at **500** characters.
+- The answer is either `{"text": "…"}` or `{"silence": true}`. Answer text is cut
+  at **1,900** characters before the bot sends and remembers it.
+- Any connection error, proxy-independent loopback failure, HTTP exception,
+  timeout, non-200 status or malformed answer counts as the model host being off.
+  The bot sends `The agent is asleep right now` in the thread.
+  `{"silence": true}` puts a small `👀` reaction on the triggering message.
 
 ## Commands
 
-- `/scene start` — opens a public thread in an allowed channel. One thread is one
-  scene; people write normally in the thread.
+- `/scene start` — opens a public thread in an allowed channel and counts against
+  the person's per-minute limit. One thread is one scene; people write normally
+  in the thread. The first message says you are talking to a computer model and
+  that the bot does not save what you write.
 - `/scene show` — shows the scene's zone, character, scenario and channel.
 - `/scene reset` — resets the settings to the first entries in the data file and
   clears the in-memory history.
@@ -61,8 +74,9 @@ Request body:
 - `/event` — add an event line such as `two goblins come down the stairs`; it
   appears in the thread and goes into the next model call.
 
-All scene-choice and setting commands are used inside a scene thread. All
-responses except `/event` and the thread-started notice are ephemeral.
+All scene-choice and setting commands are used inside a scene thread. Changes to
+zone, character, scenario and channel are shown to everybody in the thread.
+`/scene show` and `/scene reset` answers are ephemeral; `/event` is visible.
 
 ## Fixed rules
 
@@ -73,12 +87,17 @@ responses except `/event` and the thread-started notice are ephemeral.
   registered them.
 - Every message and slash response is sent with `allowed_mentions` empty
   (`AllowedMentions.none()`), so model text like `@everyone` can never ping.
-- Per-person limit per minute (default 5, configurable); over-limit messages get a
-  `⏳` reaction and do not reach the model. One model call runs at a time
-  globally.
+- Per-person limit per minute (default 5, configurable); `/scene start` counts
+  too. Over-limit messages get a `⏳` reaction and do not reach the model. One
+  model call runs at a time globally. If the scene is reset or the character or
+  channel changes while the model is thinking, the reply uses the character and
+  channel remembered before the call, and is dropped if the thread has a new
+  scene by then.
 - Nothing from the conversations is written to disk, and no message text is
   logged. Scene state and the 15-line history are in memory only and are lost on
   restart.
+- Discord's `clean_content` is sent to the model, so mentions appear as `@Name`
+  rather than a user ID.
 - The token is read from a file outside the repository and is never printed.
 - Names in `data/scene_options.json` are invented.
 
@@ -91,7 +110,7 @@ is the default for a new/reset scene.
 ## Settings and token
 
 Copy `config.example.json` to a path outside the repository, for example
-`C:\Users\fluxa\.config\eq-chat-discord\config.json`, and edit:
+`~/.config/eq-chat-discord/config.json`, and edit:
 
 - `guild_id` — the one allowed Discord server.
 - `allowed_channel_ids` — the parent channel IDs where `/scene start` may run.
@@ -115,11 +134,11 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
-Run the bot (starting it is a later step; Adam creates the Discord bot and
-provides the token):
+Run the bot (starting it is a later step; the Discord bot is created separately
+and its token is put in the token file):
 
 ```powershell
-uv run eq-chat-discord --config C:\Users\fluxa\.config\eq-chat-discord\config.json
+uv run eq-chat-discord --config ~/.config/eq-chat-discord/config.json
 ```
 
 Tests use a made-up model host over loopback and fake scene calls; they need no

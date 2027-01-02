@@ -11,7 +11,9 @@ from typing import Literal
 
 from eq_chat_discord.host import HostUnavailable, ModelAnswer, ModelHost
 from eq_chat_discord.models import (
+    MAX_ANSWER_LENGTH,
     MAX_EVENT_LENGTH,
+    MAX_MODEL_LINE_LENGTH,
     MAX_SCENARIO_LENGTH,
     CharacterProfile,
     Scene,
@@ -20,6 +22,7 @@ from eq_chat_discord.models import (
 )
 
 ASLEEP_TEXT = "The agent is asleep right now"
+RATE_LIMIT_TEXT = "You are talking too fast. Wait a moment and try again."
 SILENCE_REACTION = "👀"
 RATE_LIMIT_REACTION = "⏳"
 RATE_WINDOW_SECONDS = 60.0
@@ -27,6 +30,10 @@ RATE_WINDOW_SECONDS = 60.0
 
 class SceneError(ValueError):
     """Raised when a scene command cannot be applied."""
+
+
+class RateLimitError(SceneError):
+    """Raised when a person has used up their per-minute limit."""
 
 
 @dataclass(frozen=True)
@@ -91,7 +98,12 @@ class ChatService:
             raise SceneError("No active scene in this thread. Start one with /scene start.")
         return scene
 
-    def start_scene(self, thread_id: int) -> Scene:
+    def take_rate_limit(self, author_id: int) -> bool:
+        return self._limiter.allow(author_id, self._clock())
+
+    def start_scene(self, thread_id: int, *, author_id: int | None = None) -> Scene:
+        if author_id is not None and not self.take_rate_limit(author_id):
+            raise RateLimitError(RATE_LIMIT_TEXT)
         scene = self._default_scene()
         self._scenes[thread_id] = scene
         return scene
@@ -121,7 +133,7 @@ class ChatService:
         *,
         preset: str | None = None,
         text: str | None = None,
-    ) -> None:
+    ) -> str:
         scene = self._require_scene(thread_id)
         if preset is not None and text is not None:
             raise SceneError("Choose a listed scenario or type your own text, not both.")
@@ -129,7 +141,7 @@ class ChatService:
             if preset not in self.options.scenarios:
                 raise SceneError("Choose a scenario from the list.")
             scene.scenario = preset
-            return
+            return preset
         if text is None:
             raise SceneError("Choose a listed scenario or type your own text.")
         cleaned = text.strip()
@@ -138,6 +150,7 @@ class ChatService:
         if len(cleaned) > MAX_SCENARIO_LENGTH:
             raise SceneError(f"The scenario text can be at most {MAX_SCENARIO_LENGTH} characters.")
         scene.scenario = cleaned
+        return cleaned
 
     def set_channel(self, thread_id: int, channel: str) -> None:
         scene = self._require_scene(thread_id)
@@ -153,7 +166,7 @@ class ChatService:
             raise SceneError("The event text cannot be empty.")
         if len(cleaned) > MAX_EVENT_LENGTH:
             raise SceneError(f"The event text can be at most {MAX_EVENT_LENGTH} characters.")
-        scene.append(SceneLine(who="Event", channel=scene.channel, text=cleaned))
+        scene.append(SceneLine(who="Event", kind="event", channel=scene.channel, text=cleaned))
         return cleaned
 
     def show_scene(self, thread_id: int) -> str:
@@ -197,23 +210,38 @@ class ChatService:
         cleaned = text.strip()
         if not cleaned:
             return MessageOutcome("ignored")
-        if not self._limiter.allow(author_id, self._clock()):
+        if not self.take_rate_limit(author_id):
             return MessageOutcome("rate_limited")
 
         async with self._answer_lock:
-            scene.append(SceneLine(who=author_name, channel=scene.channel, text=cleaned))
+            character_name = scene.character.name
+            channel = scene.channel
+            scene.append(SceneLine(who=author_name, kind="player", channel=channel, text=cleaned))
             payload = scene.scene_payload()
-            lines = [line.to_dict() for line in scene.recent_lines()]
+            lines: list[dict[str, str]] = []
+            for line in scene.recent_lines():
+                item = line.to_dict()
+                item["text"] = item["text"][:MAX_MODEL_LINE_LENGTH]
+                lines.append(item)
             try:
                 answer: ModelAnswer = await self.host.reply(payload, lines)
             except HostUnavailable:
+                if self._scenes.get(thread_id) is not scene:
+                    return MessageOutcome("ignored")
                 return MessageOutcome("asleep")
+            if self._scenes.get(thread_id) is not scene:
+                return MessageOutcome("ignored")
             if answer.silence:
                 return MessageOutcome("silence")
             if answer.text is None or not answer.text.strip():
                 return MessageOutcome("asleep")
-            reply_text = answer.text.strip()
+            reply_text = answer.text.strip()[:MAX_ANSWER_LENGTH]
             scene.append(
-                SceneLine(who=scene.character.name, channel=scene.channel, text=reply_text)
+                SceneLine(
+                    who=character_name,
+                    kind="agent",
+                    channel=channel,
+                    text=reply_text,
+                )
             )
             return MessageOutcome("reply", reply_text)

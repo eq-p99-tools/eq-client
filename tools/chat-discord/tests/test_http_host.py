@@ -10,6 +10,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
+
 from eq_chat_discord.host import HttpModelClient
 from eq_chat_discord.service import ChatService
 from tests.helpers import OPTIONS, make_service
@@ -84,7 +86,9 @@ def test_post_reply_contract_and_mentions_in_answer() -> None:
         "scenario": OPTIONS.scenarios[0],
         "channel": "group",
     }
-    assert body["lines"] == [{"who": "Aedan", "channel": "group", "text": "hello there"}]
+    assert body["lines"] == [
+        {"who": "Aedan", "kind": "player", "channel": "group", "text": "hello there"}
+    ]
 
 
 def test_json_silence_answer() -> None:
@@ -168,3 +172,13 @@ def test_client_refuses_non_loopback_url() -> None:
         except ValueError:
             continue
         raise AssertionError(f"expected refusal for {url}")
+
+
+def test_http_client_ignores_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    with fake_model_host([(200, {"text": "direct"})]) as (url, _requests):
+        client = HttpModelClient(url, timeout=2.0)
+        answer = asyncio.run(client.reply({"zone": "High Keep"}, []))
+
+    assert answer.text == "direct"

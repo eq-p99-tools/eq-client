@@ -4,18 +4,28 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import discord
 import pytest
 
 from eq_chat_discord.config import (
+    Config,
     ConfigError,
     ensure_token_outside_repo,
     load_config,
     read_token,
 )
-from eq_chat_discord.discord_bot import reaction_for_outcome, send_kwargs
+from eq_chat_discord.discord_bot import (
+    SCENE_START_MESSAGE,
+    build_bot,
+    message_text_for_model,
+    reaction_for_outcome,
+    send_kwargs,
+)
 from eq_chat_discord.models import default_data_path, load_scene_options
 from eq_chat_discord.service import RATE_LIMIT_REACTION, SILENCE_REACTION, MessageOutcome
+from tests.helpers import FakeHost, make_service
 
 
 def test_scene_data_file_has_invented_complete_choices() -> None:
@@ -48,6 +58,40 @@ def test_outcome_reactions() -> None:
     assert reaction_for_outcome(MessageOutcome("reply", "hi")) is None
     assert reaction_for_outcome(MessageOutcome("asleep")) is None
     assert reaction_for_outcome(MessageOutcome("ignored")) is None
+
+
+def test_slash_commands_are_copied_to_the_configured_guild() -> None:
+    config = Config(
+        guild_id=42,
+        allowed_channel_ids=frozenset({10}),
+        model_host_url="http://127.0.0.1:8765",
+        token_file=Path("token.txt"),
+    )
+    bot = build_bot(config, make_service(FakeHost()))
+    guild_commands = {
+        command.name: command for command in bot.tree.get_commands(guild=discord.Object(id=42))
+    }
+
+    assert set(guild_commands) == {
+        "scene",
+        "zone",
+        "character",
+        "scenario",
+        "channel",
+        "event",
+    }
+    scene = guild_commands["scene"]
+    assert {command.name for command in scene.commands} == {"start", "show", "reset"}
+
+
+def test_message_text_for_model_uses_clean_content() -> None:
+    message = SimpleNamespace(clean_content="@Aedan hello", content="<@123> hello")
+    assert message_text_for_model(message) == "@Aedan hello"
+
+
+def test_scene_start_message_names_computer_model_and_no_saving() -> None:
+    assert "computer model" in SCENE_START_MESSAGE
+    assert "does not save what you write" in SCENE_START_MESSAGE
 
 
 def test_config_and_token_are_read_from_outside_repo(tmp_path: Path) -> None:

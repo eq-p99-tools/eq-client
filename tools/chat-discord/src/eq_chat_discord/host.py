@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 
 class HostUnavailable(RuntimeError):
@@ -43,6 +44,7 @@ class HttpModelClient:
             raise ValueError("model host must be http://127.0.0.1:<port>")
         self.url = base_url.rstrip("/") + "/reply"
         self.timeout = timeout
+        self._opener = build_opener(ProxyHandler({}))
 
     async def reply(self, scene: dict[str, object], lines: list[dict[str, str]]) -> ModelAnswer:
         payload = {"scene": scene, "lines": lines}
@@ -57,10 +59,10 @@ class HttpModelClient:
             method="POST",
         )
         try:
-            with urlopen(request, timeout=self.timeout) as response:
+            with self._opener.open(request, timeout=self.timeout) as response:
                 status = response.status
                 body = response.read()
-        except (OSError, TimeoutError) as exc:
+        except (OSError, TimeoutError, http.client.HTTPException) as exc:
             raise HostUnavailable("model host request failed") from exc
         if status != 200:
             raise HostUnavailable(f"model host returned HTTP {status}")

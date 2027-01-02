@@ -19,15 +19,18 @@ from eq_chat_discord.models import (
 from eq_chat_discord.service import (
     ASLEEP_TEXT,
     RATE_LIMIT_REACTION,
+    RATE_LIMIT_TEXT,
     SILENCE_REACTION,
     ChatService,
     MessageOutcome,
+    RateLimitError,
     SceneError,
 )
 
 __all__ = [
     "ASLEEP_TEXT",
     "RATE_LIMIT_REACTION",
+    "RATE_LIMIT_TEXT",
     "SILENCE_REACTION",
     "CharacterProfile",
     "ChatService",
@@ -37,6 +40,7 @@ __all__ = [
     "HttpModelClient",
     "MessageOutcome",
     "ModelAnswer",
+    "RateLimitError",
     "Scene",
     "SceneDataError",
     "SceneError",

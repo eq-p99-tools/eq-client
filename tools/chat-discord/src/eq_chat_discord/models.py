@@ -5,10 +5,14 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 MAX_SCENARIO_LENGTH = 300
 MAX_EVENT_LENGTH = 300
+MAX_MODEL_LINE_LENGTH = 500
+MAX_ANSWER_LENGTH = 1900
 MAX_LINES = 15
+LineKind = Literal["player", "agent", "event"]
 
 
 class SceneDataError(ValueError):
@@ -50,11 +54,17 @@ class SceneOptions:
 @dataclass(frozen=True)
 class SceneLine:
     who: str
+    kind: LineKind
     channel: str
     text: str
 
     def to_dict(self) -> dict[str, str]:
-        return {"who": self.who, "channel": self.channel, "text": self.text}
+        return {
+            "who": self.who,
+            "kind": self.kind,
+            "channel": self.channel,
+            "text": self.text,
+        }
 
 
 @dataclass
