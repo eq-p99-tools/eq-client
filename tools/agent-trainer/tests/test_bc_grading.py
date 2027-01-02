@@ -1474,6 +1474,111 @@ def test_learning_loss_masks_excluded_ticks_without_resetting_gru() -> None:
     assert not torch.allclose(out_orig.auto_attack_logits[0, 8], out_pert.auto_attack_logits[0, 8])
 
 
+@pytest.mark.parametrize("kind", ["wrong_place", "dead_or_unconscious", "post_death_return"])
+def test_every_head_skips_every_kind_of_left_out_tick(kind: str) -> None:
+    """No label of any head on a left-out tick reaches the loss, for each of the three kinds."""
+    import torch
+
+    torch.manual_seed(7)
+    mob_a = make_actor(spawn_id=801, revision=1, distance=8.0, hp_pct=80)
+    mob_b = make_actor(spawn_id=802, revision=1, distance=10.0, hp_pct=90)
+    cfg = BCTrainConfig(burn_in=0, train_len=8, device="cpu", use_bf16=False)
+    frames = [
+        _make_frame(
+            _make_obs(
+                tick_ms=1000 + t * 100,
+                role="MainTank",
+                goal_kind="HoldCamp",
+                nearby=(mob_a, mob_b),
+                target=mob_a,
+            ),
+            tick_id=t + 1,
+        )
+        for t in range(8)
+    ]
+    ep = prepare_episode((1, 1, 1), frames, cfg, **{f"{kind}_flags": [t == 4 for t in range(8)]})
+    model = TacticalPolicyNet()
+    model.eval()
+
+    def _loss_change(head: str, tick: int) -> float:
+        batch = collate_windows([ep], [(0, 0)], burn_in=0, train_len=8, device="cpu")
+        # Allow every label, so that only the left-out tick can keep a changed one away.
+        for mask in (batch.target_ptr_mask, batch.ability_mask, batch.posture_mask):
+            mask[:] = True
+        if head == "steer":
+            batch.locomotion_mode[0, :] = 1
+            batch.steer_active[0, :] = True
+            base, _ = compute_bc_chunk_loss(model, batch, cfg)
+            batch.steer[0, tick] += 0.5
+            return float((compute_bc_chunk_loss(model, batch, cfg)[0] - base).item())
+        base, _ = compute_bc_chunk_loss(model, batch, cfg)
+        labels = getattr(batch, head)
+        labels[0, tick] = 1 if int(labels[0, tick]) != 1 else 2
+        if head == "target_ptr" and batch.target_positive_mask is not None:
+            batch.target_positive_mask[0, tick] = False
+            batch.target_positive_mask[0, tick, int(labels[0, tick])] = True
+        return float((compute_bc_chunk_loss(model, batch, cfg)[0] - base).item())
+
+    for head in ("locomotion_mode", "target_ptr", "auto_attack", "ability", "posture", "steer"):
+        assert _loss_change(head, 4) == pytest.approx(0.0, abs=1e-7), head
+        assert abs(_loss_change(head, 3)) > 1e-6, head
+
+
+def test_one_unusable_run_stops_play_although_the_total_is_usable() -> None:
+    """Every answer is right and the total stays under 10 %: one unusable run still says no."""
+    mob = make_actor(spawn_id=901, revision=1, distance=8.0, hp_pct=80)
+    cfg = BCTrainConfig(burn_in=0, train_len=24, device="cpu", use_bf16=False)
+    bars = PrePlayQualityBars(min_auto_attack_events=10)
+
+    def _run(name: str, ticks: int, wrong: int) -> tuple[PreparedEpisode, EpisodeActionPredictions]:
+        frames = [
+            _make_frame(
+                _make_obs(
+                    tick_ms=1000 + t * 100,
+                    role="MainTank",
+                    goal_kind="HoldCamp",
+                    nearby=(mob,),
+                    target=mob,
+                ),
+                session_id=ticks,
+                tick_id=t + 1,
+                auto_attack=True,
+            )
+            for t in range(ticks)
+        ]
+        ep = prepare_episode(
+            (1, ticks, 1),
+            frames,
+            cfg,
+            is_group=True,
+            wrong_place_flags=[t < wrong for t in range(ticks)],
+            recording_name=name,
+        )
+        pred = EpisodeActionPredictions.empty(ticks)
+        for valid in (
+            pred.mode_valid,
+            pred.ptr_valid,
+            pred.atk_valid,
+            pred.ab_valid,
+            pred.pos_valid,
+        ):
+            valid[:] = True
+        pred.mode_pred[:] = ep.locomotion_mode
+        pred.atk_pred[:] = ep.auto_attack
+        return ep, pred
+
+    clean, clean_pred = _run("T1121", 40, 0)
+    spoiled, spoiled_pred = _run("T1122", 20, 3)
+    good = compute_preplay_grading_report([clean], [clean_pred], bars=bars)
+    assert good.may_play is True
+    both = compute_preplay_grading_report([clean, spoiled], [clean_pred, spoiled_pred], bars=bars)
+    assert both.excluded_playing_fraction == pytest.approx(0.05)
+    assert both.bars_passed["passed_all"] is good.bars_passed["passed_all"]
+    assert [r.unusable for r in both.per_run] == [False, True]
+    assert both.unusable is True
+    assert both.may_play is False
+
+
 def test_unusable_threshold_without_decides_per_run_and_coupled_attack_misses() -> None:
     """`>10%` excluded marks unusable, `<=10%` usable, without decides, per-run + deaths print."""
     mob_a = make_actor(spawn_id=901, revision=1, distance=8.0, hp_pct=80)
