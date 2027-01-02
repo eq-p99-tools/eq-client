@@ -20,11 +20,11 @@ Request body:
   "scene": {
     "zone": "High Keep",
     "character": {
-      "name": "Lyssa Thistledown",
+      "name": "Lyssa",
       "class": "Cleric",
       "level": 26,
       "race": "Halfling",
-      "manner": "cheerful, scolds the reckless after every fight"
+      "manner": "friendly, main healer of a small guild, talks a lot while medding"
     },
     "scenario": "the group is waiting for a puller in High Keep",
     "channel": "group"
