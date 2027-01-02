@@ -102,11 +102,13 @@ class ChatService:
         return guild_id == self.guild_id and parent_channel_id in self.allowed_channel_ids
 
     def _default_scene(self) -> Scene:
+        character = self.options.characters[0]
         return Scene(
             zone=self.options.zones[0],
-            character=self.options.characters[0],
+            character=character,
             scenario=self.options.scenarios[0],
             channel=self.options.channels[0],
+            role=character.role,
         )
 
     def _require_scene(self, thread_id: int) -> Scene:
@@ -142,6 +144,7 @@ class ChatService:
             choices = ", ".join(profile.name for profile in self.options.characters)
             raise SceneError(f"Choose a character from the list: {choices}.")
         scene.character = profile
+        scene.role = profile.role
         return profile
 
     def set_scenario(

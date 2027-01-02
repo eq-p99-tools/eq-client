@@ -24,11 +24,12 @@ Request body:
       "class": "Cleric",
       "level": 26,
       "race": "Halfling",
-      "manner": "friendly, main healer of a small guild, talks a lot while medding"
+      "manner": "friendly, main healer of a small guild, talks a lot while medding",
+      "role": "healer"
     },
     "scenario": "the group is waiting for a puller in High Keep",
     "channel": "group",
-    "role": "assist"
+    "role": "healer"
   },
   "lines": [
     {
@@ -53,8 +54,9 @@ Request body:
 - `channel` in the scene is one of the configured choices: `group`, `guild`,
   `say`, `ooc`, `tell`. A line's `channel` is one of `group`, `guild`, `say`,
   `shout`, `ooc`, `auction`, `tell`.
-- `role` is the scene's current role, starting at `assist`. A `role` action
-  changes it.
+- `role` is the character's role from the data file (`puller`, `tank`, `assist`
+  or `healer`) when the scene starts, after `/character`, and after
+  `/scene reset`. A `role` action changes the scene's `role`.
 - `ts` is Unix epoch seconds (float) when the line was added, so the model host
   can apply its context cutoff.
 - Each line's `text` holds no line breaks. A message of several lines becomes one.
@@ -97,10 +99,10 @@ Request body:
   that the bot does not save what you write.
 - `/scene show` — shows the scene's zone, character, scenario, channel and role.
 - `/scene reset` — resets the settings to the first entries in the data file
-  (role `assist`) and clears the in-memory history.
+  (the character's role) and clears the in-memory history.
 - `/zone` — choose a zone from the data file.
-- `/character` — choose a character (name, class, level, race, manner) from the
-  data file.
+- `/character` — choose a character (name, class, level, race, manner, role)
+  from the data file; the scene takes that character's role.
 - `/scenario` — choose a listed scenario, or supply free `text` up to 300
   characters. Give either one, not both.
 - `/channel` — choose `group`, `guild`, `say`, `ooc` or `tell`.
@@ -137,8 +139,9 @@ zone, character, scenario and channel are shown to everybody in the thread.
 ## Choices data file
 
 `data/scene_options.json` is the single data file for the choices: about 10
-zones, 6 characters, 8 scenarios and the 5 channels. The first entry of each list
-is the default for a new/reset scene.
+zones, 6 characters (each with a `role` of `puller`, `tank`, `assist` or
+`healer`), 8 scenarios and the 5 channels. The first entry of each list is the
+default for a new/reset scene.
 
 ## Settings and token
 

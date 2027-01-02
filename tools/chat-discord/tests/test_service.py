@@ -8,7 +8,6 @@ import pytest
 
 from eq_chat_discord.host import HostUnavailable, ModelAnswer
 from eq_chat_discord.models import (
-    DEFAULT_ROLE,
     MAX_ACTION_VALUE_LENGTH,
     MAX_ACTIONS,
     MAX_ANSWER_LENGTH,
@@ -228,13 +227,13 @@ def test_two_threads_do_not_mix_scenes_or_lines() -> None:
         "character": first_character.to_dict(),
         "scenario": OPTIONS.scenarios[0],
         "channel": "group",
-        "role": DEFAULT_ROLE,
+        "role": first_character.role,
     }
     assert host.scene_for(1)["zone"] == OPTIONS.zones[1]
     assert host.scene_for(1)["character"] == second_character.to_dict()
     assert host.scene_for(1)["scenario"] == "a quiet camp in the woods"
     assert host.scene_for(1)["channel"] == "say"
-    assert host.scene_for(1)["role"] == DEFAULT_ROLE
+    assert host.scene_for(1)["role"] == second_character.role
     assert host.lines_for(0) == [
         {"who": "Aedan", "kind": "player", "channel": "group", "text": "alpha only", "ts": FIXED_TS}
     ]
@@ -353,6 +352,9 @@ def test_scene_commands_settings_events_and_reset() -> None:
     assert f"Scenario: {OPTIONS.scenarios[4]}" in shown
     assert "Channel: ooc" in shown
     assert "Role: assist" in shown
+    assert OPTIONS.characters[3].role == "assist"
+    service.set_character(100, OPTIONS.characters[4].name)
+    assert "Role: puller" in service.show_scene(100)
 
     service.set_scenario(100, text="  a custom scene  ")
     assert "Scenario: a custom scene" in service.show_scene(100)
@@ -410,7 +412,7 @@ def test_scene_commands_settings_events_and_reset() -> None:
     assert f"Character: {OPTIONS.characters[0].name}" in shown
     assert f"Scenario: {OPTIONS.scenarios[0]}" in shown
     assert "Channel: group" in shown
-    assert "Role: assist" in shown
+    assert "Role: tank" in shown
     before = len(host.requests)
     asyncio.run(
         service.handle_message(
@@ -720,7 +722,7 @@ def test_reply_lines_channels_role_action_and_history() -> None:
     )
     assert outcome.actions == (AgentAction("role", "puller"),)
     assert outcome.scene_channel == "group"
-    assert host.scene_for(0)["role"] == DEFAULT_ROLE
+    assert host.scene_for(0)["role"] == OPTIONS.characters[0].role == "tank"
     assert "Role: puller" in service.show_scene(100)
 
     asyncio.run(
@@ -915,7 +917,7 @@ def test_reset_while_thinking_drops_lines_actions_and_role_change() -> None:
         outcome = await task
 
         assert outcome.kind == "ignored"
-        assert "Role: assist" in service.show_scene(100)
+        assert "Role: tank" in service.show_scene(100)
         follow_up = await service.handle_message(
             guild_id=1,
             parent_channel_id=10,

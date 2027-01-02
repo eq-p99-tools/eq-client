@@ -30,6 +30,7 @@ from eq_chat_discord.discord_bot import (
 from eq_chat_discord.models import (
     AgentAction,
     AgentLine,
+    SceneDataError,
     default_data_path,
     load_scene_options,
 )
@@ -44,12 +45,40 @@ def test_scene_data_file_has_invented_complete_choices() -> None:
     assert len(options.scenarios) == 8
     assert tuple(options.channels) == ("group", "guild", "say", "ooc", "tell")
     assert "the group is waiting for a puller in High Keep" in options.scenarios
+    assert {profile.name: profile.role for profile in options.characters} == {
+        "Dornn": "tank",
+        "Lyssa": "healer",
+        "Orrin": "tank",
+        "Tazrin": "assist",
+        "Corva": "puller",
+        "Hobb": "healer",
+    }
+    assert default_data_path().read_bytes().endswith(b"\n")
     for profile in options.characters:
         assert profile.name
         assert profile.character_class
         assert profile.race
         assert profile.manner
+        assert profile.role
         assert profile.level > 0
+
+
+def test_scene_data_refuses_character_without_or_with_unknown_role(tmp_path: Path) -> None:
+    raw = json.loads(default_data_path().read_text(encoding="utf-8"))
+
+    missing_role = json.loads(json.dumps(raw))
+    del missing_role["characters"][0]["role"]
+    missing_path = tmp_path / "missing-role.json"
+    missing_path.write_text(json.dumps(missing_role), encoding="utf-8")
+    with pytest.raises(SceneDataError):
+        load_scene_options(missing_path)
+
+    unknown_role = json.loads(json.dumps(raw))
+    unknown_role["characters"][0]["role"] = "boss"
+    unknown_path = tmp_path / "unknown-role.json"
+    unknown_path.write_text(json.dumps(unknown_role), encoding="utf-8")
+    with pytest.raises(SceneDataError):
+        load_scene_options(unknown_path)
 
 
 def test_allowed_mentions_are_empty_for_model_answers() -> None:

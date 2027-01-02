@@ -89,8 +89,9 @@ def test_post_reply_contract_and_mentions_in_answer() -> None:
         "character": OPTIONS.characters[0].to_dict(),
         "scenario": OPTIONS.scenarios[0],
         "channel": "group",
-        "role": "assist",
+        "role": OPTIONS.characters[0].role,
     }
+    assert body["scene"]["role"] == "tank"
     lines = body["lines"]
     assert isinstance(lines, list)
     assert len(lines) == 1

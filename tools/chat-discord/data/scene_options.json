@@ -17,42 +17,48 @@
       "class": "Warrior",
       "level": 28,
       "race": "Dwarf",
-      "manner": "has played for years, types short, practical, knows the camps"
+      "manner": "has played for years, types short, practical, knows the camps",
+      "role": "tank"
     },
     {
       "name": "Lyssa",
       "class": "Cleric",
       "level": 26,
       "race": "Halfling",
-      "manner": "friendly, main healer of a small guild, talks a lot while medding"
+      "manner": "friendly, main healer of a small guild, talks a lot while medding",
+      "role": "healer"
     },
     {
       "name": "Orrin",
       "class": "Paladin",
       "level": 30,
       "race": "Human",
-      "manner": "older player, polite, asks before pulling, goes afk for his kids"
+      "manner": "older player, polite, asks before pulling, goes afk for his kids",
+      "role": "tank"
     },
     {
       "name": "Tazrin",
       "class": "Rogue",
       "level": 24,
       "race": "Gnome",
-      "manner": "jokes around, complains about exp, always asks what dropped"
+      "manner": "jokes around, complains about exp, always asks what dropped",
+      "role": "assist"
     },
     {
       "name": "Corva",
       "class": "Ranger",
       "level": 27,
       "race": "Wood Elf",
-      "manner": "quiet, mostly one-word answers, watching a show on the side"
+      "manner": "quiet, mostly one-word answers, watching a show on the side",
+      "role": "puller"
     },
     {
       "name": "Hobb",
       "class": "Shaman",
       "level": 25,
       "race": "Troll",
-      "manner": "new to the class, asks questions, makes lots of typos"
+      "manner": "new to the class, asks questions, makes lots of typos",
+      "role": "healer"
     }
   ],
   "scenarios": [

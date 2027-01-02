@@ -15,7 +15,6 @@ MAX_LINES = 15
 MAX_ANSWER_LINES = 3
 MAX_ACTIONS = 3
 MAX_ACTION_VALUE_LENGTH = 60
-DEFAULT_ROLE = "assist"
 AGENT_LINE_CHANNELS = frozenset({"group", "guild", "say", "shout", "ooc", "auction", "tell"})
 ACTION_VALUES: dict[str, frozenset[str]] = {
     "role": frozenset({"puller", "tank", "assist", "healer"}),
@@ -88,6 +87,7 @@ class CharacterProfile:
     level: int
     race: str
     manner: str
+    role: str
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -96,6 +96,7 @@ class CharacterProfile:
             "level": self.level,
             "race": self.race,
             "manner": self.manner,
+            "role": self.role,
         }
 
 
@@ -137,7 +138,7 @@ class Scene:
     character: CharacterProfile
     scenario: str
     channel: str
-    role: str = DEFAULT_ROLE
+    role: str
     lines: list[SceneLine] = field(default_factory=list)
 
     def append(self, line: SceneLine) -> None:
@@ -179,11 +180,14 @@ def _character_profiles(value: object) -> tuple[CharacterProfile, ...]:
         if not isinstance(item, dict):
             raise SceneDataError("each character must be an object")
         fields: dict[str, str] = {}
-        for key in ("name", "class", "race", "manner"):
+        for key in ("name", "class", "race", "manner", "role"):
             raw = item.get(key)
             if not isinstance(raw, str) or not raw.strip():
                 raise SceneDataError(f"character {key} must be a non-empty string")
             fields[key] = raw.strip()
+        if fields["role"] not in ACTION_VALUES["role"]:
+            choices = ", ".join(sorted(ACTION_VALUES["role"]))
+            raise SceneDataError(f"character role must be one of: {choices}")
         level = item.get("level")
         if not isinstance(level, int) or isinstance(level, bool) or level <= 0:
             raise SceneDataError("character level must be a positive integer")
@@ -194,6 +198,7 @@ def _character_profiles(value: object) -> tuple[CharacterProfile, ...]:
                 level=level,
                 race=fields["race"],
                 manner=fields["manner"],
+                role=fields["role"],
             )
         )
     return tuple(profiles)
