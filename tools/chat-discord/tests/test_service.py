@@ -662,6 +662,37 @@ def test_character_and_channel_snapshot_while_model_is_thinking() -> None:
     asyncio.run(run())
 
 
+def test_a_role_action_does_not_change_a_character_chosen_meanwhile() -> None:
+    async def run() -> None:
+        new_character = OPTIONS.characters[1]
+        assert new_character.role != "puller"
+
+        class ChangingHost(FakeHost):
+            async def reply(
+                self,
+                scene: dict[str, object],
+                lines: list[dict[str, object]],
+            ) -> ModelAnswer:
+                service.set_character(100, new_character.name)
+                return await super().reply(scene, lines)
+
+        host = ChangingHost([ModelAnswer.with_actions(AgentAction("role", "puller"))])
+        service = make_service(host)
+        service.start_scene(100)
+        outcome = await service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=1,
+            author_name="Aedan",
+            text="can you pull?",
+        )
+        assert outcome.actions == (AgentAction("role", "puller"),)
+        assert f"Role: {new_character.role}" in service.show_scene(100)
+
+    asyncio.run(run())
+
+
 def test_scene_start_counts_against_rate_limit() -> None:
     now = [0.0]
     service = make_service(

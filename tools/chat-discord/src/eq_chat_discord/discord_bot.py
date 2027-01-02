@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
 
 import discord
@@ -97,6 +98,8 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
     intents.guild_messages = True
     intents.message_content = True
     bot = commands.Bot(command_prefix="!", intents=intents)
+    # One answer's lines stay together in a thread, although they are sent seconds apart.
+    send_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     def parent_channel_id(channel: object) -> int | None:
         if isinstance(channel, discord.Thread):
@@ -198,9 +201,11 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
             if reaction is not None:
                 await message.add_reaction(reaction)
             elif outcome.kind == "reply":
-                await send_outcome(channel, outcome)
+                async with send_locks[channel.id]:
+                    await send_outcome(channel, outcome)
             elif outcome.kind == "asleep":
-                await channel.send(**send_kwargs(ASLEEP_TEXT))
+                async with send_locks[channel.id]:
+                    await channel.send(**send_kwargs(ASLEEP_TEXT))
         except discord.HTTPException as exc:
             logger.warning("discord send failed: %s", type(exc).__name__)
 

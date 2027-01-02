@@ -127,7 +127,8 @@ zone, character, scenario and channel are shown to everybody in the thread.
   model call runs at a time globally. If the scene is reset or the character or
   channel changes while the model is thinking, the reply uses the character and
   channel remembered before the call, and is dropped if the thread has a new
-  scene by then.
+  scene by then. A `role` action doesn't change a character chosen meanwhile.
+  The lines of one answer stay together: the next answer waits for the last one.
 - Nothing from the conversations is written to disk, and no message text is
   logged. Scene state and the 15-line history are in memory only and are lost on
   restart.

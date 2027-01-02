@@ -15,6 +15,8 @@ import pytest
 from eq_chat_discord.config import Config
 from eq_chat_discord.discord_bot import build_bot
 from eq_chat_discord.host import HostUnavailable, HttpModelClient, ModelAnswer
+from eq_chat_discord.models import AgentLine
+from eq_chat_discord.service import ASLEEP_TEXT
 from tests.helpers import FakeHost, make_service
 
 CONFIG = Config(
@@ -72,6 +74,26 @@ def test_only_people_in_a_started_scene_reach_the_model() -> None:
         sent = message.channel.send.await_args.kwargs
         assert sent["content"] == "hail"
         assert sent["allowed_mentions"].everyone is False
+
+    asyncio.run(scenario())
+
+
+def test_lines_of_one_answer_stay_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("eq_chat_discord.discord_bot.LINE_DELAY_RANGE", (0.01, 0.01))
+
+    async def scenario() -> None:
+        first = ModelAnswer(lines=(AgentLine("group", "one"), AgentLine("group", "two")))
+        service = make_service(
+            FakeHost([first, ModelAnswer.says("three"), HostUnavailable("offline")])
+        )
+        bot = build_bot(CONFIG, service)
+        service.start_scene(100)
+        messages = [_message("hi"), _message("hello"), _message("hey")]
+        for message in messages:
+            message.channel = messages[0].channel
+        await asyncio.gather(*(bot.on_message(message) for message in messages))
+        sent = [call.kwargs["content"] for call in messages[0].channel.send.await_args_list]
+        assert sent == ["one", "two", "three", ASLEEP_TEXT]
 
     asyncio.run(scenario())
 

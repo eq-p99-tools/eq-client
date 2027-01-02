@@ -243,7 +243,7 @@ class ChatService:
             return MessageOutcome("rate_limited")
 
         async with self._answer_lock:
-            character_name = scene.character.name
+            character = scene.character
             channel = scene.channel
             scene.append(
                 SceneLine(
@@ -294,7 +294,7 @@ class ChatService:
             for line in reply_lines:
                 scene.append(
                     SceneLine(
-                        who=character_name,
+                        who=character.name,
                         kind="agent",
                         channel=line.channel,
                         text=line.text,
@@ -302,11 +302,12 @@ class ChatService:
                     )
                 )
             for action in reply_actions:
-                if action.do == "role":
+                # A character chosen while the model was thinking keeps its own role.
+                if action.do == "role" and scene.character is character:
                     scene.role = action.value
                 scene.append(
                     SceneLine(
-                        who=character_name,
+                        who=character.name,
                         kind="action",
                         channel=channel,
                         text=f"{action.do} = {action.value}",
