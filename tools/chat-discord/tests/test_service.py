@@ -261,9 +261,7 @@ def test_only_last_fifteen_lines_are_sent() -> None:
     assert [line["text"] for line in host.lines_for(19)] == [
         f"line {number}" for number in range(6, 21)
     ]
-    assert all(
-        set(line) == {"who", "kind", "channel", "text", "ts"} for line in host.lines_for(19)
-    )
+    assert all(set(line) == {"who", "kind", "channel", "text", "ts"} for line in host.lines_for(19))
 
 
 def test_one_answer_at_a_time() -> None:
