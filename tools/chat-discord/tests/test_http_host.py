@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from eq_chat_discord.host import HttpModelClient
+from eq_chat_discord.models import AgentAction, AgentLine
 from eq_chat_discord.service import ChatService
 from tests.helpers import OPTIONS, make_service
 
@@ -51,7 +52,10 @@ def fake_model_host(
 
 
 def test_post_reply_contract_and_mentions_in_answer() -> None:
-    with fake_model_host([(200, {"text": "@everyone hello"})]) as (url, requests):
+    with fake_model_host([(200, {"lines": [{"channel": "group", "text": "@everyone hello"}]})]) as (
+        url,
+        requests,
+    ):
         client = HttpModelClient(url, timeout=2.0)
         service = ChatService(
             options=OPTIONS,
@@ -85,7 +89,9 @@ def test_post_reply_contract_and_mentions_in_answer() -> None:
         "character": OPTIONS.characters[0].to_dict(),
         "scenario": OPTIONS.scenarios[0],
         "channel": "group",
+        "role": OPTIONS.characters[0].role,
     }
+    assert body["scene"]["role"] == "tank"
     lines = body["lines"]
     assert isinstance(lines, list)
     assert len(lines) == 1
@@ -124,9 +130,9 @@ def test_json_silence_answer() -> None:
 
 def test_bad_http_status_and_malformed_answer_mean_host_off() -> None:
     responses = [
-        (500, {"text": "ignored"}),
+        (500, {"lines": [{"channel": "group", "text": "ignored"}]}),
         (200, {"nothing": "useful"}),
-        (200, {"text": "   "}),
+        (200, {"lines": []}),
     ]
     with fake_model_host(responses) as (url, _requests):
         service = make_service(HttpModelClient(url, timeout=2.0), per_user_per_minute=100)
@@ -183,8 +189,63 @@ def test_client_refuses_non_loopback_url() -> None:
 def test_http_client_ignores_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
     monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
-    with fake_model_host([(200, {"text": "direct"})]) as (url, _requests):
+    with fake_model_host([(200, {"lines": [{"channel": "group", "text": "direct"}]})]) as (
+        url,
+        _requests,
+    ):
         client = HttpModelClient(url, timeout=2.0)
         answer = asyncio.run(client.reply({"zone": "High Keep"}, []))
 
-    assert answer.text == "direct"
+    assert answer.lines == (AgentLine("group", "direct"),)
+
+
+def test_new_answer_lines_actions_limits_and_unknowns() -> None:
+    answer = {
+        "lines": [
+            {"channel": "group", "text": "  sure one sec  "},
+            {"channel": "shout", "text": "anyone at goblins in hk?"},
+            {"channel": "whisper", "text": "bad channel"},
+            {"channel": "say", "text": "third"},
+            {"channel": "guild", "text": "fourth"},
+        ],
+        "actions": [
+            {"do": "fly", "value": "high"},
+            {"do": "role", "value": "boss"},
+            {"do": "role", "value": "puller"},
+            {"do": "who", "value": "  goblins   at the camp  "},
+            {"do": "cast", "value": "x" * 80},
+            {"do": "pulls", "value": "go"},
+            {"do": "rest", "value": "sit"},
+        ],
+    }
+    with fake_model_host([(200, answer)]) as (url, _requests):
+        service = ChatService(
+            options=OPTIONS,
+            host=HttpModelClient(url, timeout=2.0),
+            guild_id=1,
+            allowed_channel_ids=(10,),
+            per_user_per_minute=100,
+        )
+        service.start_scene(100)
+        outcome = asyncio.run(
+            service.handle_message(
+                guild_id=1,
+                parent_channel_id=10,
+                thread_id=100,
+                author_id=1,
+                author_name="Aedan",
+                text="shout and pull",
+            )
+        )
+
+    assert outcome.kind == "reply"
+    assert outcome.lines == (
+        AgentLine("group", "sure one sec"),
+        AgentLine("shout", "anyone at goblins in hk?"),
+        AgentLine("say", "third"),
+    )
+    assert outcome.actions == (
+        AgentAction("role", "puller"),
+        AgentAction("who", "goblins at the camp"),
+        AgentAction("cast", "x" * 60),
+    )

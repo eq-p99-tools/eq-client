@@ -12,11 +12,72 @@ MAX_EVENT_LENGTH = 300
 MAX_MODEL_LINE_LENGTH = 500
 MAX_ANSWER_LENGTH = 1900
 MAX_LINES = 15
-LineKind = Literal["player", "agent", "event"]
+MAX_ANSWER_LINES = 3
+MAX_ACTIONS = 3
+MAX_ACTION_VALUE_LENGTH = 60
+AGENT_LINE_CHANNELS = frozenset({"group", "guild", "say", "shout", "ooc", "auction", "tell"})
+ACTION_VALUES: dict[str, frozenset[str]] = {
+    "role": frozenset({"puller", "tank", "assist", "healer"}),
+    "pulls": frozenset({"hold", "go"}),
+    "move": frozenset({"camp", "zone line", "follow", "stay"}),
+    "rest": frozenset({"sit", "stand"}),
+    "group": frozenset({"invite", "leave"}),
+}
+FREE_ACTION_NAMES = frozenset({"who", "cast"})
+LineKind = Literal["player", "agent", "event", "action"]
 
 
 class SceneDataError(ValueError):
     """Raised when the scene option data file is missing or malformed."""
+
+
+@dataclass(frozen=True)
+class AgentLine:
+    channel: str
+    text: str
+
+
+@dataclass(frozen=True)
+class AgentAction:
+    do: str
+    value: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {"do": self.do, "value": self.value}
+
+
+def one_line(text: str) -> str:
+    """Join a multi-line text, so that nobody can write another speaker's line."""
+    return " ".join(text.split())
+
+
+def clean_agent_line(channel: object, text: object) -> AgentLine | None:
+    if not isinstance(channel, str) or not isinstance(text, str):
+        return None
+    cleaned_channel = channel.strip()
+    if cleaned_channel not in AGENT_LINE_CHANNELS:
+        return None
+    cleaned_text = one_line(text)
+    if not cleaned_text:
+        return None
+    return AgentLine(channel=cleaned_channel, text=cleaned_text)
+
+
+def clean_agent_action(do: object, value: object) -> AgentAction | None:
+    if not isinstance(do, str) or not isinstance(value, str):
+        return None
+    kind = do.strip()
+    if kind not in ACTION_VALUES and kind not in FREE_ACTION_NAMES:
+        return None
+    cleaned_value = one_line(value)
+    if not cleaned_value:
+        return None
+    cleaned_value = cleaned_value[:MAX_ACTION_VALUE_LENGTH].rstrip()
+    if not cleaned_value:
+        return None
+    if kind in ACTION_VALUES and cleaned_value not in ACTION_VALUES[kind]:
+        return None
+    return AgentAction(do=kind, value=cleaned_value)
 
 
 @dataclass(frozen=True)
@@ -26,6 +87,7 @@ class CharacterProfile:
     level: int
     race: str
     manner: str
+    role: str
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -34,6 +96,7 @@ class CharacterProfile:
             "level": self.level,
             "race": self.race,
             "manner": self.manner,
+            "role": self.role,
         }
 
 
@@ -75,6 +138,7 @@ class Scene:
     character: CharacterProfile
     scenario: str
     channel: str
+    role: str
     lines: list[SceneLine] = field(default_factory=list)
 
     def append(self, line: SceneLine) -> None:
@@ -91,6 +155,7 @@ class Scene:
             "character": self.character.to_dict(),
             "scenario": self.scenario,
             "channel": self.channel,
+            "role": self.role,
         }
 
 
@@ -115,11 +180,14 @@ def _character_profiles(value: object) -> tuple[CharacterProfile, ...]:
         if not isinstance(item, dict):
             raise SceneDataError("each character must be an object")
         fields: dict[str, str] = {}
-        for key in ("name", "class", "race", "manner"):
+        for key in ("name", "class", "race", "manner", "role"):
             raw = item.get(key)
             if not isinstance(raw, str) or not raw.strip():
                 raise SceneDataError(f"character {key} must be a non-empty string")
             fields[key] = raw.strip()
+        if fields["role"] not in ACTION_VALUES["role"]:
+            choices = ", ".join(sorted(ACTION_VALUES["role"]))
+            raise SceneDataError(f"character role must be one of: {choices}")
         level = item.get("level")
         if not isinstance(level, int) or isinstance(level, bool) or level <= 0:
             raise SceneDataError("character level must be a positive integer")
@@ -130,6 +198,7 @@ def _character_profiles(value: object) -> tuple[CharacterProfile, ...]:
                 level=level,
                 race=fields["race"],
                 manner=fields["manner"],
+                role=fields["role"],
             )
         )
     return tuple(profiles)

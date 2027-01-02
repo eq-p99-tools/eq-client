@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,13 +18,22 @@ from eq_chat_discord.config import (
     read_token,
 )
 from eq_chat_discord.discord_bot import (
+    LINE_DELAY_RANGE,
     SCENE_START_MESSAGE,
     build_bot,
     message_text_for_model,
+    outcome_message_texts,
     reaction_for_outcome,
     send_kwargs,
+    send_outcome,
 )
-from eq_chat_discord.models import default_data_path, load_scene_options
+from eq_chat_discord.models import (
+    AgentAction,
+    AgentLine,
+    SceneDataError,
+    default_data_path,
+    load_scene_options,
+)
 from eq_chat_discord.service import RATE_LIMIT_REACTION, SILENCE_REACTION, MessageOutcome
 from tests.helpers import FakeHost, make_service
 
@@ -35,12 +45,40 @@ def test_scene_data_file_has_invented_complete_choices() -> None:
     assert len(options.scenarios) == 8
     assert tuple(options.channels) == ("group", "guild", "say", "ooc", "tell")
     assert "the group is waiting for a puller in High Keep" in options.scenarios
+    assert {profile.name: profile.role for profile in options.characters} == {
+        "Dornn": "tank",
+        "Lyssa": "healer",
+        "Orrin": "tank",
+        "Tazrin": "assist",
+        "Corva": "puller",
+        "Hobb": "healer",
+    }
+    assert default_data_path().read_bytes().endswith(b"\n")
     for profile in options.characters:
         assert profile.name
         assert profile.character_class
         assert profile.race
         assert profile.manner
+        assert profile.role
         assert profile.level > 0
+
+
+def test_scene_data_refuses_character_without_or_with_unknown_role(tmp_path: Path) -> None:
+    raw = json.loads(default_data_path().read_text(encoding="utf-8"))
+
+    missing_role = json.loads(json.dumps(raw))
+    del missing_role["characters"][0]["role"]
+    missing_path = tmp_path / "missing-role.json"
+    missing_path.write_text(json.dumps(missing_role), encoding="utf-8")
+    with pytest.raises(SceneDataError):
+        load_scene_options(missing_path)
+
+    unknown_role = json.loads(json.dumps(raw))
+    unknown_role["characters"][0]["role"] = "boss"
+    unknown_path = tmp_path / "unknown-role.json"
+    unknown_path.write_text(json.dumps(unknown_role), encoding="utf-8")
+    with pytest.raises(SceneDataError):
+        load_scene_options(unknown_path)
 
 
 def test_allowed_mentions_are_empty_for_model_answers() -> None:
@@ -55,9 +93,101 @@ def test_allowed_mentions_are_empty_for_model_answers() -> None:
 def test_outcome_reactions() -> None:
     assert reaction_for_outcome(MessageOutcome("silence")) == SILENCE_REACTION
     assert reaction_for_outcome(MessageOutcome("rate_limited")) == RATE_LIMIT_REACTION
-    assert reaction_for_outcome(MessageOutcome("reply", "hi")) is None
+    assert (
+        reaction_for_outcome(
+            MessageOutcome("reply", lines=(AgentLine("group", "hi"),), scene_channel="group")
+        )
+        is None
+    )
     assert reaction_for_outcome(MessageOutcome("asleep")) is None
     assert reaction_for_outcome(MessageOutcome("ignored")) is None
+
+
+def test_reply_messages_prefix_other_channels_and_show_actions_as_small_text() -> None:
+    outcome = MessageOutcome(
+        "reply",
+        lines=(
+            AgentLine("group", "sure one sec"),
+            AgentLine("shout", "anyone at goblins in hk?"),
+        ),
+        actions=(AgentAction("role", "puller"),),
+        scene_channel="group",
+    )
+
+    assert outcome_message_texts(outcome) == (
+        "sure one sec",
+        "**shout:** anyone at goblins in hk?",
+        "-# → would do: role = puller",
+    )
+    assert outcome_message_texts(MessageOutcome("silence")) == ()
+
+
+def test_send_outcome_sends_each_line_apart_and_keeps_mentions_empty() -> None:
+    class FakeChannel:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+            self.kwargs: list[dict[str, object]] = []
+
+        async def send(self, **kwargs: object) -> None:
+            self.sent.append(str(kwargs["content"]))
+            self.kwargs.append(kwargs)
+
+    outcome = MessageOutcome(
+        "reply",
+        lines=(
+            AgentLine("group", "sure one sec"),
+            AgentLine("shout", "@everyone anyone at goblins in hk?"),
+        ),
+        actions=(AgentAction("role", "puller"), AgentAction("pulls", "go")),
+        scene_channel="group",
+    )
+    channel = FakeChannel()
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    asyncio.run(send_outcome(channel, outcome, sleep=fake_sleep, delay=lambda: 1.25))
+
+    assert LINE_DELAY_RANGE == (0.5, 2.0)
+    assert channel.sent == [
+        "sure one sec",
+        "**shout:** @everyone anyone at goblins in hk?",
+        "-# → would do: role = puller",
+        "-# → would do: pulls = go",
+    ]
+    assert sleeps == [1.25, 1.25, 1.25]
+    for kwargs in channel.kwargs:
+        mentions = kwargs["allowed_mentions"]
+        assert isinstance(mentions, discord.AllowedMentions)
+        assert mentions.everyone is False
+        assert mentions.users is False
+        assert mentions.roles is False
+
+
+def test_send_outcome_action_only_sends_one_message() -> None:
+    class FakeChannel:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+
+        async def send(self, **kwargs: object) -> None:
+            self.sent.append(str(kwargs["content"]))
+
+    channel = FakeChannel()
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    outcome = MessageOutcome(
+        "reply",
+        actions=(AgentAction("rest", "sit"),),
+        scene_channel="group",
+    )
+    asyncio.run(send_outcome(channel, outcome, sleep=fake_sleep, delay=lambda: 1.0))
+
+    assert channel.sent == ["-# → would do: rest = sit"]
+    assert sleeps == []
 
 
 def test_slash_commands_are_copied_to_the_configured_guild() -> None:

@@ -7,7 +7,15 @@ import asyncio
 import pytest
 
 from eq_chat_discord.host import HostUnavailable, ModelAnswer
-from eq_chat_discord.models import MAX_ANSWER_LENGTH, MAX_MODEL_LINE_LENGTH
+from eq_chat_discord.models import (
+    MAX_ACTION_VALUE_LENGTH,
+    MAX_ACTIONS,
+    MAX_ANSWER_LENGTH,
+    MAX_ANSWER_LINES,
+    MAX_MODEL_LINE_LENGTH,
+    AgentAction,
+    AgentLine,
+)
 from eq_chat_discord.service import (
     ASLEEP_TEXT,
     RATE_LIMIT_TEXT,
@@ -219,11 +227,13 @@ def test_two_threads_do_not_mix_scenes_or_lines() -> None:
         "character": first_character.to_dict(),
         "scenario": OPTIONS.scenarios[0],
         "channel": "group",
+        "role": first_character.role,
     }
     assert host.scene_for(1)["zone"] == OPTIONS.zones[1]
     assert host.scene_for(1)["character"] == second_character.to_dict()
     assert host.scene_for(1)["scenario"] == "a quiet camp in the woods"
     assert host.scene_for(1)["channel"] == "say"
+    assert host.scene_for(1)["role"] == second_character.role
     assert host.lines_for(0) == [
         {"who": "Aedan", "kind": "player", "channel": "group", "text": "alpha only", "ts": FIXED_TS}
     ]
@@ -341,6 +351,10 @@ def test_scene_commands_settings_events_and_reset() -> None:
     assert profile.manner in shown
     assert f"Scenario: {OPTIONS.scenarios[4]}" in shown
     assert "Channel: ooc" in shown
+    assert "Role: assist" in shown
+    assert OPTIONS.characters[3].role == "assist"
+    service.set_character(100, OPTIONS.characters[4].name)
+    assert "Role: puller" in service.show_scene(100)
 
     service.set_scenario(100, text="  a custom scene  ")
     assert "Scenario: a custom scene" in service.show_scene(100)
@@ -398,6 +412,7 @@ def test_scene_commands_settings_events_and_reset() -> None:
     assert f"Character: {OPTIONS.characters[0].name}" in shown
     assert f"Scenario: {OPTIONS.scenarios[0]}" in shown
     assert "Channel: group" in shown
+    assert "Role: tank" in shown
     before = len(host.requests)
     asyncio.run(
         service.handle_message(
@@ -647,6 +662,37 @@ def test_character_and_channel_snapshot_while_model_is_thinking() -> None:
     asyncio.run(run())
 
 
+def test_a_role_action_does_not_change_a_character_chosen_meanwhile() -> None:
+    async def run() -> None:
+        new_character = OPTIONS.characters[1]
+        assert new_character.role != "puller"
+
+        class ChangingHost(FakeHost):
+            async def reply(
+                self,
+                scene: dict[str, object],
+                lines: list[dict[str, object]],
+            ) -> ModelAnswer:
+                service.set_character(100, new_character.name)
+                return await super().reply(scene, lines)
+
+        host = ChangingHost([ModelAnswer.with_actions(AgentAction("role", "puller"))])
+        service = make_service(host)
+        service.start_scene(100)
+        outcome = await service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=1,
+            author_name="Aedan",
+            text="can you pull?",
+        )
+        assert outcome.actions == (AgentAction("role", "puller"),)
+        assert f"Role: {new_character.role}" in service.show_scene(100)
+
+    asyncio.run(run())
+
+
 def test_scene_start_counts_against_rate_limit() -> None:
     now = [0.0]
     service = make_service(
@@ -673,3 +719,245 @@ def test_scene_start_counts_against_rate_limit() -> None:
     now[0] = 61.0
     service.start_scene(101, author_id=7)
     assert service.has_scene(101)
+
+
+def test_reply_lines_channels_role_action_and_history() -> None:
+    host = FakeHost(
+        [
+            ModelAnswer(
+                lines=(
+                    AgentLine("group", "sure one sec"),
+                    AgentLine("shout", "anyone at goblins in hk?"),
+                ),
+                actions=(AgentAction("role", "puller"),),
+            )
+        ]
+    )
+    service = make_service(host, wall_clock=lambda: FIXED_TS)
+    service.start_scene(100)
+    outcome = asyncio.run(
+        service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=1,
+            author_name="Aedan",
+            text="can you shout and switch to pulling?",
+        )
+    )
+
+    assert outcome.kind == "reply"
+    assert outcome.lines == (
+        AgentLine("group", "sure one sec"),
+        AgentLine("shout", "anyone at goblins in hk?"),
+    )
+    assert outcome.actions == (AgentAction("role", "puller"),)
+    assert outcome.scene_channel == "group"
+    assert host.scene_for(0)["role"] == OPTIONS.characters[0].role == "tank"
+    assert "Role: puller" in service.show_scene(100)
+
+    asyncio.run(
+        service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=2,
+            author_name="Bryn",
+            text="next",
+        )
+    )
+    lines = host.lines_for(1)
+    assert lines == [
+        {
+            "who": "Aedan",
+            "kind": "player",
+            "channel": "group",
+            "text": "can you shout and switch to pulling?",
+            "ts": FIXED_TS,
+        },
+        {
+            "who": OPTIONS.characters[0].name,
+            "kind": "agent",
+            "channel": "group",
+            "text": "sure one sec",
+            "ts": FIXED_TS,
+        },
+        {
+            "who": OPTIONS.characters[0].name,
+            "kind": "agent",
+            "channel": "shout",
+            "text": "anyone at goblins in hk?",
+            "ts": FIXED_TS,
+        },
+        {
+            "who": OPTIONS.characters[0].name,
+            "kind": "action",
+            "channel": "group",
+            "text": "role = puller",
+            "ts": FIXED_TS,
+        },
+        {
+            "who": "Bryn",
+            "kind": "player",
+            "channel": "group",
+            "text": "next",
+            "ts": FIXED_TS,
+        },
+    ]
+    assert host.scene_for(1)["role"] == "puller"
+
+
+def test_actions_without_lines_are_allowed() -> None:
+    host = FakeHost([ModelAnswer(actions=(AgentAction("pulls", "go"),))])
+    service = make_service(host)
+    service.start_scene(100)
+    outcome = asyncio.run(
+        service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=1,
+            author_name="Aedan",
+            text="pull it",
+        )
+    )
+
+    assert outcome.kind == "reply"
+    assert outcome.lines == ()
+    assert outcome.actions == (AgentAction("pulls", "go"),)
+
+
+def test_answer_limits_and_unknown_actions_or_lines_are_dropped() -> None:
+    host = FakeHost(
+        [
+            ModelAnswer(
+                lines=(
+                    AgentLine("group", "one"),
+                    AgentLine("whisper", "bad channel"),
+                    AgentLine("shout", "two"),
+                    AgentLine("say", "three"),
+                    AgentLine("guild", "four"),
+                ),
+                actions=(
+                    AgentAction("fly", "high"),
+                    AgentAction("role", "boss"),
+                    AgentAction("role", "puller"),
+                    AgentAction("who", "  goblins   at the   camp  "),
+                    AgentAction("cast", "x" * 80),
+                    AgentAction("pulls", "hold"),
+                    AgentAction("rest", "sit"),
+                ),
+            )
+        ]
+    )
+    service = make_service(host)
+    service.start_scene(100)
+    outcome = asyncio.run(
+        service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=1,
+            author_name="Aedan",
+            text="go",
+        )
+    )
+
+    assert MAX_ANSWER_LINES == 3
+    assert MAX_ACTIONS == 3
+    assert MAX_ACTION_VALUE_LENGTH == 60
+    assert outcome.kind == "reply"
+    assert outcome.lines == (
+        AgentLine("group", "one"),
+        AgentLine("shout", "two"),
+        AgentLine("say", "three"),
+    )
+    assert outcome.actions == (
+        AgentAction("role", "puller"),
+        AgentAction("who", "goblins at the camp"),
+        AgentAction("cast", "x" * 60),
+    )
+    assert "Role: puller" in service.show_scene(100)
+
+
+def test_answer_with_only_invalid_lines_and_actions_is_silence() -> None:
+    host = FakeHost(
+        [
+            ModelAnswer(
+                lines=(AgentLine("whisper", "bad"),),
+                actions=(AgentAction("fly", "high"), AgentAction("rest", "dance")),
+            )
+        ]
+    )
+    service = make_service(host)
+    service.start_scene(100)
+    outcome = asyncio.run(
+        service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=1,
+            author_name="Aedan",
+            text="hmm",
+        )
+    )
+
+    assert outcome.kind == "silence"
+    assert outcome.lines == ()
+    assert outcome.actions == ()
+
+
+def test_reset_while_thinking_drops_lines_actions_and_role_change() -> None:
+    async def run() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class GatedHost(FakeHost):
+            async def reply(
+                self,
+                scene: dict[str, object],
+                lines: list[dict[str, object]],
+            ) -> ModelAnswer:
+                started.set()
+                await release.wait()
+                return await super().reply(scene, lines)
+
+        host = GatedHost(
+            [
+                ModelAnswer(
+                    lines=(AgentLine("shout", "old line"),),
+                    actions=(AgentAction("role", "puller"),),
+                )
+            ]
+        )
+        service = make_service(host)
+        service.start_scene(100)
+        task = asyncio.create_task(
+            service.handle_message(
+                guild_id=1,
+                parent_channel_id=10,
+                thread_id=100,
+                author_id=1,
+                author_name="Aedan",
+                text="old scene line",
+            )
+        )
+        await started.wait()
+        service.reset_scene(100)
+        release.set()
+        outcome = await task
+
+        assert outcome.kind == "ignored"
+        assert "Role: tank" in service.show_scene(100)
+        follow_up = await service.handle_message(
+            guild_id=1,
+            parent_channel_id=10,
+            thread_id=100,
+            author_id=2,
+            author_name="Bryn",
+            text="new scene line",
+        )
+        assert follow_up.kind == "silence"
+        assert [line["text"] for line in host.lines_for(1)] == ["new scene line"]
+
+    asyncio.run(run())

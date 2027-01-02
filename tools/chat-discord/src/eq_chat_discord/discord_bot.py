@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Callable
+import random
+from collections import defaultdict
+from collections.abc import Awaitable, Callable
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 from eq_chat_discord.config import Config
+from eq_chat_discord.models import AgentAction
 from eq_chat_discord.service import (
     ASLEEP_TEXT,
     RATE_LIMIT_REACTION,
@@ -30,8 +34,45 @@ SCENE_START_MESSAGE = (
 )
 
 
+LINE_DELAY_RANGE = (0.5, 2.0)
+
+
 def send_kwargs(text: str) -> dict[str, object]:
     return {"content": text, "allowed_mentions": EMPTY_ALLOWED_MENTIONS}
+
+
+def line_message_text(channel: str, text: str, scene_channel: str | None) -> str:
+    if scene_channel is not None and channel != scene_channel:
+        return f"**{channel}:** {text}"
+    return text
+
+
+def action_message_text(action: AgentAction) -> str:
+    return f"-# → would do: {action.do} = {action.value}"
+
+
+def outcome_message_texts(outcome: MessageOutcome) -> tuple[str, ...]:
+    if outcome.kind != "reply":
+        return ()
+    texts = [
+        line_message_text(line.channel, line.text, outcome.scene_channel) for line in outcome.lines
+    ]
+    texts.extend(action_message_text(action) for action in outcome.actions)
+    return tuple(texts)
+
+
+async def send_outcome(
+    channel: discord.abc.Messageable,
+    outcome: MessageOutcome,
+    *,
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+    delay: Callable[[], float] | None = None,
+) -> None:
+    for index, text in enumerate(outcome_message_texts(outcome)):
+        if index:
+            seconds = delay() if delay is not None else random.uniform(*LINE_DELAY_RANGE)
+            await sleep(seconds)
+        await channel.send(**send_kwargs(text))
 
 
 def message_text_for_model(message: discord.Message) -> str:
@@ -57,6 +98,8 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
     intents.guild_messages = True
     intents.message_content = True
     bot = commands.Bot(command_prefix="!", intents=intents)
+    # One answer's lines stay together in a thread, although they are sent seconds apart.
+    send_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     def parent_channel_id(channel: object) -> int | None:
         if isinstance(channel, discord.Thread):
@@ -157,10 +200,12 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
             reaction = reaction_for_outcome(outcome)
             if reaction is not None:
                 await message.add_reaction(reaction)
-            elif outcome.kind == "reply" and outcome.text is not None:
-                await channel.send(**send_kwargs(outcome.text))
+            elif outcome.kind == "reply":
+                async with send_locks[channel.id]:
+                    await send_outcome(channel, outcome)
             elif outcome.kind == "asleep":
-                await channel.send(**send_kwargs(ASLEEP_TEXT))
+                async with send_locks[channel.id]:
+                    await channel.send(**send_kwargs(ASLEEP_TEXT))
         except discord.HTTPException as exc:
             logger.warning("discord send failed: %s", type(exc).__name__)
 
