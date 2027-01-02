@@ -147,8 +147,8 @@ try {
         $built = $b.ok
     }
     if (-not $SkipBench) {
-        # Another client or a build on the machine skews the figures: before each run, wait for it to
-        # end, up to busy_wait_minutes in all.
+        # Other work on the machine skews the figures: before each run, wait for it to end, up to
+        # busy_wait_minutes in all.
         $script:QuietDeadline = (Get-Date).AddMinutes([double](Get-Field $Config 'busy_wait_minutes' 60))
         if (-not $built) {
             Add-Problem 'bench skipped: the release build failed'

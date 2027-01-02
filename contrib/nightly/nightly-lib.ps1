@@ -94,28 +94,80 @@ function Read-TestLog([string]$log) {
     [ordered]@{ passed = $passed; failed = $failed; ignored = $ignored; failures = @($names | Select-Object -Unique) }
 }
 
-# The names of other game clients and builds running now, or nothing.
+# The names of other game clients and builds running now, or nothing. Live tests name their copies of
+# the client live-<commit> and ma-headless-<commit>.
 function Get-Busy {
-    $pattern = '^(eqgame|play-.*|eq-client|cargo|rustc|link|lld-link|rust-lld)$'
+    $pattern = '^(eqgame|play-.*|live-.*|ma-.*|eq-client|cargo|rustc|link|lld-link|rust-lld)$'
     @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match $pattern } |
         ForEach-Object ProcessName | Select-Object -Unique) -join ', '
 }
 
-# Waits until no other game client or build runs, as long as $QuietDeadline allows; returns what
-# was still running when it gave up (and notes it), or nothing.
+# What a process is called in the report: its name, and for a script's interpreter the script's file
+# name. Never more of the command line, which can hold accounts and keys.
+function Format-ProcessName([string]$name, [string]$commandLine) {
+    if ($name -match '^(python|pythonw|powershell|pwsh|node)$' -and $commandLine -match '([^\\/\s"'']+\.(py|ps1|js|mjs|cjs))(["''\s]|$)') { return "$name $($Matches[1])" }
+    $name
+}
+
+# One reading of every process's share of the graphics card and of the whole processor, in percent, by
+# process id. Work inside WSL counts as vmmemWSL on the processor; on the graphics card it may not show.
+function Read-Load {
+    $gpu = @{}; $cpu = @{}
+    foreach ($row in Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop) {
+        if ($row.UtilizationPercentage -and $row.Name -match '^pid_(\d+)_') { $gpu[[int]$Matches[1]] += [double]$row.UtilizationPercentage }
+    }
+    foreach ($row in Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction Stop) {
+        # Idle and the total both have id 0.
+        if ($row.IDProcess -and $row.PercentProcessorTime) { $cpu[[int]$row.IDProcess] += [double]$row.PercentProcessorTime / [Environment]::ProcessorCount }
+    }
+    @{ gpu = $gpu; cpu = $cpu }
+}
+
+# The load of everything now running, when it is more than a bench can bear: the graphics card over
+# idle_gpu_limit percent or the processor over idle_load_limit, with the processes behind it. Training, a
+# language model or a recording is found by this, whatever it is called. The middle of a few readings,
+# since one alone jumps about.
+function Get-Overload([int]$samples = 3) {
+    try {
+        $readings = @(for ($i = 0; $i -lt $samples; $i++) { if ($i) { Start-Sleep -Seconds 1 }; Read-Load })
+    } catch { return }
+    foreach ($kind in @(@('gpu', 'graphics card', 'idle_gpu_limit', 10), @('cpu', 'processor', 'idle_load_limit', 15))) {
+        $total = Get-Median @($readings | ForEach-Object { [double](($_[$kind[0]].Values | Measure-Object -Sum).Sum) })
+        if ($total -le [double](Get-Field $Config $kind[2] $kind[3])) { continue }
+        $shares = @{}
+        foreach ($reading in $readings) { foreach ($id in $reading[$kind[0]].Keys) { $shares[$id] += $reading[$kind[0]][$id] / $samples } }
+        $names = @($shares.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3 | Where-Object { $_.Value -ge 2 } | ForEach-Object {
+            $process = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.Key)" -ErrorAction SilentlyContinue
+            if ($process) { Format-ProcessName ($process.Name -replace '\.exe$', '') $process.CommandLine }
+        } | Select-Object -Unique)
+        return ('{0} ({1} {2:0}% busy)' -f $(if ($names.Count) { $names -join ', ' } else { 'other work' }), $kind[1], $total)
+    }
+}
+
+# Waits until no other game client or build runs and nothing else loads the machine, as long as
+# $QuietDeadline allows; returns what was still running when it gave up, or nothing. The report names
+# what it waited for and what it gave up on.
 function Wait-Quiet {
     $started = Get-Date
+    $seen = $null
     while ($true) {
-        $busy = Get-Busy
+        $busy = @(@((Get-Busy), (Get-Overload)) | Where-Object { $_ }) -join '; '
         if (-not $busy) { break }
+        if (-not $seen) { $seen = $busy }
         if ((Get-Date) -ge $script:QuietDeadline) {
-            $script:Results.busy_notes += ('measured anyway while {0} ran' -f $busy)
+            # Once for the same work: its percentages differ from run to run.
+            $note = 'measured anyway beside {0}' -f $busy
+            $known = @($script:Results.busy_notes | ForEach-Object { $_ -replace '\d+% busy' })
+            if ($known -cnotcontains ($note -replace '\d+% busy')) { $script:Results.busy_notes += $note }
             return $busy
         }
         Start-Sleep -Seconds 30
     }
     $waited = ((Get-Date) - $started).TotalMinutes
-    if ($waited -ge 1) { $script:Results.busy_waited_minutes += [math]::Round($waited, 1) }
+    if ($waited -ge 1) {
+        $script:Results.busy_waited_minutes += [math]::Round($waited, 1)
+        $script:Results.busy_notes += ('waited {0:0.#} min for {1} to end' -f $waited, $seen)
+    }
 }
 
 # One --bench run of one scene: the client's frame-time figures plus the process's peak memory
@@ -494,7 +546,7 @@ function Write-Report {
     }
     if ($Results.bench.Count) {
         $lines.Add(('Bench: {0}, no vsync; each column is the median of {1} runs of {2} s, and the slowest run is beside it with its own hitches and slowest frame; vs last night on mean frame time and memory.' -f $Config.window_size, $Config.repeats, $Config.measure_seconds))
-        if ($Results.busy_waited_minutes) { $lines.Add(('Waited {0} min in all for other clients or builds to end.' -f $Results.busy_waited_minutes)) }
+        if ($Results.busy_waited_minutes) { $lines.Add(('Waited {0} min in all for other work to end.' -f $Results.busy_waited_minutes)) }
         foreach ($note in $Results.busy_notes) { $lines.Add("Note: $note.") }
         $lines.Add('')
         $lines.Add('| Scene | fps | mean ms | p95 | p99 | max ms | hitches | slowest run | peak MB | start s | budget | vs last night |')
