@@ -45,7 +45,7 @@ from eq_agent_trainer.contract import (
 
 # EQ heading full turn = 512.0 units (crates/eq-client-axes/src/lib.rs).
 EQ_FULL_TURN: float = 512.0
-FEATURIZER_VERSION: int = 2
+FEATURIZER_VERSION: int = 3
 NUM_CLASSES: int = 16
 NUM_EVENT_SIGNALS: int = 8
 EVENT_TAUS_SEC: tuple[float, float] = (1.0, 5.0)
@@ -249,6 +249,62 @@ def world_xy_to_egocentric(
     return (local_fwd, local_right, sin_b, cos_b)
 
 
+def _iter_actors(obs: AgentObservation) -> list[ActorObs]:
+    """Return `obs.target` followed by `obs.nearby` deduplicated by `spawn_id`.
+
+    Matches `crates/eq-client-agent/src/heuristic.rs::actors`.
+    """
+    out: list[ActorObs] = []
+    target_id = None if obs.target is None else obs.target.spawn_id
+    if obs.target is not None:
+        out.append(obs.target)
+    for actor in obs.nearby:
+        if target_id is None or actor.spawn_id != target_id:
+            out.append(actor)
+    return out
+
+
+def _is_living(actor: ActorObs) -> bool:
+    """Return True when `actor` is not dead, matching `arbitrate.rs::living`."""
+    return actor.posture != "Dead"
+
+
+def _actor_in(obs: AgentObservation, key: tuple[int, int]) -> ActorObs | None:
+    """Resolve `key = (spawn_id, revision)` unambiguously, matching `arbitrate.rs::actor_in`."""
+    if key[0] == 0 or key[1] == 0:
+        return None
+    selected = obs.target if (obs.target is not None and obs.target.spawn_id == key[0]) else None
+    nearby_matches = [a for a in obs.nearby if a.spawn_id == key[0]]
+    first = nearby_matches[0] if nearby_matches else None
+    actor = selected if selected is not None else first
+    if actor is None or (actor.spawn_id, actor.revision) != key or len(nearby_matches) > 1:
+        return None
+    if first is not None and ((first.spawn_id, first.revision) != key or first.kind != actor.kind):
+        return None
+    return actor
+
+
+def _is_valid_group_member(obs: AgentObservation, key: tuple[int, int]) -> bool:
+    """Return True if `key` uniquely identifies a living group member (`arbitrate.rs::member`)."""
+    matching = [m for m in obs.group if m.spawn_id == key[0]]
+    if len(matching) != 1:
+        return False
+    entry = matching[0]
+    if key[0] == 0 or key[1] == 0 or key[0] == obs.self_state.spawn_id:
+        return False
+    if entry.revision != key[1]:
+        return False
+    if sum(1 for m in obs.group if m.roster_index == entry.roster_index) != 1:
+        return False
+    present_by_spawn = (obs.target is not None and obs.target.spawn_id == key[0]) or any(
+        a.spawn_id == key[0] for a in obs.nearby
+    )
+    if not present_by_spawn:
+        return True
+    actor = _actor_in(obs, key)
+    return actor is not None and actor.kind == "Player" and _is_living(actor)
+
+
 def should_reset_combat_memory(
     prev_obs: AgentObservation | None,
     cur_obs: AgentObservation,
@@ -405,14 +461,8 @@ class EventRingAccumulator:
         # Build living actor & living group member maps from this observation (matching focus.rs).
         living_actors_by_key: dict[tuple[int, int], ActorObs] = {}
         living_npcs_by_id: dict[int, tuple[int, int]] = {}
-        all_actors: list[ActorObs] = []
-        if obs.target is not None:
-            all_actors.append(obs.target)
-        for a in obs.nearby:
-            if obs.target is None or a.spawn_id != obs.target.spawn_id:
-                all_actors.append(a)
-        for a in all_actors:
-            if a.posture != "Dead":
+        for a in _iter_actors(obs):
+            if _is_living(a):
                 akey = (int(a.spawn_id), int(a.revision))
                 living_actors_by_key[akey] = a
                 if a.kind == "Npc":
@@ -423,9 +473,7 @@ class EventRingAccumulator:
             if m.spawn_id is None or m.revision is None:
                 continue
             mkey = (int(m.spawn_id), int(m.revision))
-            actor = living_actors_by_key.get(mkey)
-            # Match arbitrate::member (living, in-zone group member visible in obs or roster)
-            if actor is not None or m.hp_pct is None or m.hp_pct > 0:
+            if _is_valid_group_member(obs, mkey):
                 living_helpers_by_id[int(m.spawn_id)] = mkey
 
         # Prune departed, dead, or revision-changed actors from recency maps (matching focus.rs).
@@ -506,14 +554,11 @@ class EventRingAccumulator:
             if outcome.head == "Target":
                 if outcome.stage.kind == "Sent":
                     self._target_pending_ticks.add(int(outcome.origin_tick_id))
-                elif (
-                    outcome.stage.kind == "Confirmed"
-                    and outcome.stage.confirmation == "TargetChanged"
-                ):
+                else:
+                    # Any answer ends the wait, also `Considered` for a consider request.
                     self._target_pending_ticks.discard(int(outcome.origin_tick_id))
-                    self._last_target_confirmed_ms = now
-                elif outcome.stage.kind in ("TimedOut", "Rejected", "Failed"):
-                    self._target_pending_ticks.discard(int(outcome.origin_tick_id))
+                    if outcome.stage.confirmation == "TargetChanged":
+                        self._last_target_confirmed_ms = now
             if outcome.stage.kind == "Rejected":
                 reason = outcome.stage.reason
                 if reason == "OutOfMeleeRange":

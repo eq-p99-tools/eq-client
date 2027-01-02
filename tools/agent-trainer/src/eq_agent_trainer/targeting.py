@@ -22,6 +22,9 @@ from eq_agent_trainer.featurizer import (
     TARGET_PTR_DIM,
     TARGET_PTR_ENTITY_OFFSET,
     TARGET_PTR_NO_CHANGE,
+    _is_living,
+    _is_valid_group_member,
+    _iter_actors,
 )
 
 if TYPE_CHECKING:
@@ -183,62 +186,6 @@ def validate_target_tie_rule_version(
             f"supported versions are {supported}"
         )
     return int(version)
-
-
-def _iter_actors(obs: AgentObservation) -> list[ActorObs]:
-    """Return `obs.target` followed by `obs.nearby` deduplicated by `spawn_id`.
-
-    Matches `crates/eq-client-agent/src/heuristic.rs::actors`.
-    """
-    out: list[ActorObs] = []
-    target_id = None if obs.target is None else obs.target.spawn_id
-    if obs.target is not None:
-        out.append(obs.target)
-    for actor in obs.nearby:
-        if target_id is None or actor.spawn_id != target_id:
-            out.append(actor)
-    return out
-
-
-def _is_living(actor: ActorObs) -> bool:
-    """Return True when `actor` is not dead, matching `arbitrate.rs::living`."""
-    return actor.posture != "Dead"
-
-
-def _actor_in(obs: AgentObservation, key: tuple[int, int]) -> ActorObs | None:
-    """Resolve `key = (spawn_id, revision)` unambiguously, matching `arbitrate.rs::actor_in`."""
-    if key[0] == 0 or key[1] == 0:
-        return None
-    selected = obs.target if (obs.target is not None and obs.target.spawn_id == key[0]) else None
-    nearby_matches = [a for a in obs.nearby if a.spawn_id == key[0]]
-    first = nearby_matches[0] if nearby_matches else None
-    actor = selected if selected is not None else first
-    if actor is None or (actor.spawn_id, actor.revision) != key or len(nearby_matches) > 1:
-        return None
-    if first is not None and ((first.spawn_id, first.revision) != key or first.kind != actor.kind):
-        return None
-    return actor
-
-
-def _is_valid_group_member(obs: AgentObservation, key: tuple[int, int]) -> bool:
-    """Return True if `key` uniquely identifies a living group member (`arbitrate.rs::member`)."""
-    matching = [m for m in obs.group if m.spawn_id == key[0]]
-    if len(matching) != 1:
-        return False
-    entry = matching[0]
-    if key[0] == 0 or key[1] == 0 or key[0] == obs.self_state.spawn_id:
-        return False
-    if entry.revision != key[1]:
-        return False
-    if sum(1 for m in obs.group if m.roster_index == entry.roster_index) != 1:
-        return False
-    present_by_spawn = (obs.target is not None and obs.target.spawn_id == key[0]) or any(
-        a.spawn_id == key[0] for a in obs.nearby
-    )
-    if not present_by_spawn:
-        return True
-    actor = _actor_in(obs, key)
-    return actor is not None and actor.kind == "Player" and _is_living(actor)
 
 
 class TankFocus:

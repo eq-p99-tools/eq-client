@@ -906,3 +906,87 @@ def test_combat_recency_features_never_seen_cap_reset_and_same_tick_order() -> N
         assert tuple(f_rst.self_vec[115:118]) == (0.0, 0.0, 0.0), label
         assert tuple(f_rst.self_vec[123:125]) == (0.0, 0.0), label
         assert tuple(f_rst.entities[1, 47:50]) == (0.0, 0.0, 0.0), label
+
+
+def test_an_answered_consider_no_longer_counts_as_a_pending_target_change() -> None:
+    """Every answer to a `Target` request ends the wait, whatever it confirms."""
+    from eq_agent_trainer.contract import ActionOutcome, ActionOutcomeStage
+    from tests.synthetic_fixtures import make_group_obs
+
+    answers = (
+        ActionOutcomeStage(kind="Confirmed", confirmation="Considered"),
+        ActionOutcomeStage(kind="Confirmed", confirmation="TargetChanged"),
+        ActionOutcomeStage(kind="Failed", feedback="TargetDead"),
+        ActionOutcomeStage(kind="TimedOut"),
+    )
+    for answer in answers:
+        ring = EventRingAccumulator()
+        pending = []
+        for tick_ms, stage in (
+            (1000, None),
+            (1100, ActionOutcomeStage(kind="Sent", command_seq=1)),
+            (1200, answer),
+            (1300, None),
+        ):
+            outcomes = (
+                ()
+                if stage is None
+                else (ActionOutcome(origin_tick_id=5, head="Target", stage=stage),)
+            )
+            ring.update(
+                dataclasses.replace(make_group_obs(tick_ms=tick_ms), action_outcomes=outcomes)
+            )
+            pending.append(ring.self_recency_features(tick_ms)[5])
+        assert pending == [0.0, 1.0, 0.0, 0.0], answer
+        confirmed = answer.confirmation == "TargetChanged"
+        assert ring.self_recency_features(1300)[6] == float(confirmed), answer
+
+
+def test_helper_memory_counts_the_same_members_as_the_target_rule() -> None:
+    """A swing counts only from a member the rule accepts, as in `arbitrate.rs::member`."""
+    from eq_agent_trainer.contract import AgentEvent, GoalDirective
+    from eq_agent_trainer.targeting import TankFocus
+    from tests.synthetic_fixtures import make_actor, make_group_obs
+
+    base = make_group_obs(tick_ms=1000)
+    member = next(m for m in base.group if m.spawn_id is not None and m.revision is not None)
+    mob = make_actor(spawn_id=601, revision=1)
+    seen = make_actor(spawn_id=member.spawn_id, revision=member.revision, kind="Player")
+    own = dataclasses.replace(member, spawn_id=base.self_state.spawn_id, roster_index=5)
+    cases = (
+        ("out of view", member.spawn_id, (), base.group, True),
+        ("alive in view", member.spawn_id, (seen,), base.group, True),
+        (
+            "dead in view",
+            member.spawn_id,
+            (dataclasses.replace(seen, posture="Dead"),),
+            base.group,
+            False,
+        ),
+        (
+            "another revision in view",
+            member.spawn_id,
+            (dataclasses.replace(seen, revision=seen.revision + 1),),
+            base.group,
+            False,
+        ),
+        ("own swing", own.spawn_id, (), (*base.group, own), False),
+    )
+    for label, attacker, actors, group, counts in cases:
+        obs = dataclasses.replace(
+            base,
+            goal=GoalDirective(kind="HoldCamp", x=0.0, y=0.0, z=0.0, role="MainTank"),
+            target=mob,
+            nearby=(mob, *actors),
+            group=group,
+            events=(
+                AgentEvent(
+                    kind="CombatHit", attacker_id=attacker, defender_id=601, damage=5, is_melee=True
+                ),
+            ),
+        )
+        ring, focus = EventRingAccumulator(), TankFocus()
+        ring.update(obs)
+        focus.observe(obs)
+        assert bool(focus.swings) is counts, label
+        assert ring.entity_recency_features((601, 1), 1000)[0] == float(counts), label
