@@ -11,14 +11,21 @@ from typing import Literal
 
 from eq_chat_discord.host import HostUnavailable, ModelAnswer, ModelHost
 from eq_chat_discord.models import (
+    MAX_ACTIONS,
     MAX_ANSWER_LENGTH,
+    MAX_ANSWER_LINES,
     MAX_EVENT_LENGTH,
     MAX_MODEL_LINE_LENGTH,
     MAX_SCENARIO_LENGTH,
+    AgentAction,
+    AgentLine,
     CharacterProfile,
     Scene,
     SceneLine,
     SceneOptions,
+    clean_agent_action,
+    clean_agent_line,
+    one_line,
 )
 
 ASLEEP_TEXT = "The agent is asleep right now"
@@ -39,7 +46,15 @@ class RateLimitError(SceneError):
 @dataclass(frozen=True)
 class MessageOutcome:
     kind: Literal["ignored", "reply", "silence", "asleep", "rate_limited"]
-    text: str | None = None
+    lines: tuple[AgentLine, ...] = ()
+    actions: tuple[AgentAction, ...] = ()
+    scene_channel: str | None = None
+
+    @property
+    def text(self) -> str | None:
+        if self.kind == "reply" and len(self.lines) == 1 and not self.actions:
+            return self.lines[0].text
+        return None
 
 
 class PerUserRateLimiter:
@@ -59,11 +74,6 @@ class PerUserRateLimiter:
             return False
         hits.append(now)
         return True
-
-
-def one_line(text: str) -> str:
-    """Join a multi-line message, so that nobody can write another speaker's line."""
-    return " ".join(text.split())
 
 
 class ChatService:
@@ -198,6 +208,7 @@ class ChatService:
                 ),
                 f"Scenario: {scene.scenario}",
                 f"Channel: {scene.channel}",
+                f"Role: {scene.role}",
             ]
         )
 
@@ -256,16 +267,52 @@ class ChatService:
                 return MessageOutcome("ignored")
             if answer.silence:
                 return MessageOutcome("silence")
-            if answer.text is None or not answer.text.strip():
-                return MessageOutcome("asleep")
-            reply_text = answer.text.strip()[:MAX_ANSWER_LENGTH]
-            scene.append(
-                SceneLine(
-                    who=character_name,
-                    kind="agent",
-                    channel=channel,
-                    text=reply_text,
-                    ts=self._wall_clock(),
+            reply_lines: list[AgentLine] = []
+            for raw_line in answer.lines:
+                line = clean_agent_line(raw_line.channel, raw_line.text)
+                if line is None:
+                    continue
+                reply_text = line.text[:MAX_ANSWER_LENGTH]
+                if not reply_text:
+                    continue
+                reply_lines.append(AgentLine(channel=line.channel, text=reply_text))
+                if len(reply_lines) >= MAX_ANSWER_LINES:
+                    break
+            reply_actions: list[AgentAction] = []
+            for raw_action in answer.actions:
+                action = clean_agent_action(raw_action.do, raw_action.value)
+                if action is None:
+                    continue
+                reply_actions.append(action)
+                if len(reply_actions) >= MAX_ACTIONS:
+                    break
+            if not reply_lines and not reply_actions:
+                return MessageOutcome("silence")
+            for line in reply_lines:
+                scene.append(
+                    SceneLine(
+                        who=character_name,
+                        kind="agent",
+                        channel=line.channel,
+                        text=line.text,
+                        ts=self._wall_clock(),
+                    )
                 )
+            for action in reply_actions:
+                if action.do == "role":
+                    scene.role = action.value
+                scene.append(
+                    SceneLine(
+                        who=character_name,
+                        kind="action",
+                        channel=channel,
+                        text=f"{action.do} = {action.value}",
+                        ts=self._wall_clock(),
+                    )
+                )
+            return MessageOutcome(
+                "reply",
+                lines=tuple(reply_lines),
+                actions=tuple(reply_actions),
+                scene_channel=channel,
             )
-            return MessageOutcome("reply", reply_text)

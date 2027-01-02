@@ -20,14 +20,15 @@ Request body:
   "scene": {
     "zone": "High Keep",
     "character": {
-      "name": "Lyssa Thistledown",
+      "name": "Lyssa",
       "class": "Cleric",
       "level": 26,
       "race": "Halfling",
-      "manner": "cheerful, scolds the reckless after every fight"
+      "manner": "friendly, main healer of a small guild, talks a lot while medding"
     },
     "scenario": "the group is waiting for a puller in High Keep",
-    "channel": "group"
+    "channel": "group",
+    "role": "assist"
   },
   "lines": [
     {
@@ -44,21 +45,49 @@ Request body:
 - `lines` is oldest first and holds **at most 15** lines. Every line has exactly
   `who`, `kind`, `channel`, `text` and `ts`.
 - `kind` says who made the line, independent of the display name: `player` for a
-  person's Discord message, `agent` for a model reply (`who` is the character
-  name), and `event` for an `/event` line (`who` is `"Event"`). A player can be
-  named `Event` or the same as the character without changing the kind.
-- `channel` in both the scene and the lines is one of `group`, `guild`, `say`,
-  `ooc`, `tell`.
+  person's Discord message, `agent` for a model reply line (`who` is the
+  character name), `action` for a model action (`who` is the character name and
+  `text` is `"<do> = <value>"`, e.g. `"role = puller"`), and `event` for an
+  `/event` line (`who` is `"Event"`). A player can be named `Event` or the same
+  as the character without changing the kind.
+- `channel` in the scene is one of the configured choices: `group`, `guild`,
+  `say`, `ooc`, `tell`. A line's `channel` is one of `group`, `guild`, `say`,
+  `shout`, `ooc`, `auction`, `tell`.
+- `role` is the scene's current role, starting at `assist`. A `role` action
+  changes it.
 - `ts` is Unix epoch seconds (float) when the line was added, so the model host
   can apply its context cutoff.
 - Each line's `text` holds no line breaks. A message of several lines becomes one.
 - Each line's `text` sent to the model is cut at **500** characters.
-- The answer is either `{"text": "…"}` or `{"silence": true}`. Answer text is cut
-  at **1,900** characters before the bot sends and remembers it.
+- The answer is either `{"silence": true}` or an object with `lines` and/or
+  `actions`:
+
+```json
+{
+  "lines": [
+    {"channel": "group", "text": "sure one sec"},
+    {"channel": "shout", "text": "anyone at goblins in hk?"}
+  ],
+  "actions": [{"do": "role", "value": "puller"}]
+}
+```
+
+- At most **3** lines and **3** actions. `lines` and/or `actions` may be empty and
+  there can be actions without any line. Unknown actions and unknown fixed values
+  are dropped; an action `value` is one line cut at **60** characters.
+- The only actions are: `role` (`puller`, `tank`, `assist`, `healer`), `pulls`
+  (`hold`, `go`), `move` (`camp`, `zone line`, `follow`, `stay`), `rest` (`sit`,
+  `stand`), `group` (`invite`, `leave`), `who` (free text: what it looks for),
+  and `cast` (free text: spell and target).
+- Each line's `text` is cut at **1,900** characters before the bot sends and
+  remembers it. Each line is its own Discord message, half a second to two
+  seconds apart. A line in another channel is prefixed with `**<channel>:**`;
+  an action is sent as small text `-# → would do: role = puller`.
 - Any connection error, proxy-independent loopback failure, HTTP exception,
   timeout, non-200 status or malformed answer counts as the model host being off.
   The bot sends `The agent is asleep right now` in the thread.
-  `{"silence": true}` puts a small `👀` reaction on the triggering message.
+  `{"silence": true}` (or an answer with no lines and no actions) puts a small
+  `👀` reaction on the triggering message.
 
 ## Commands
 
@@ -66,9 +95,9 @@ Request body:
   the person's per-minute limit. One thread is one scene; people write normally
   in the thread. The first message says you are talking to a computer model and
   that the bot does not save what you write.
-- `/scene show` — shows the scene's zone, character, scenario and channel.
-- `/scene reset` — resets the settings to the first entries in the data file and
-  clears the in-memory history.
+- `/scene show` — shows the scene's zone, character, scenario, channel and role.
+- `/scene reset` — resets the settings to the first entries in the data file
+  (role `assist`) and clears the in-memory history.
 - `/zone` — choose a zone from the data file.
 - `/character` — choose a character (name, class, level, race, manner) from the
   data file.
