@@ -12,9 +12,13 @@ import pytest
 from eq_agent_trainer.bc_grading import (
     PrePlayQualityBars,
     compute_auto_attack_max_flip_streak,
+    compute_auto_attack_misses_on_target_change_tick,
+    compute_dead_or_unconscious_flags,
     compute_locomotion_change_metrics,
     compute_post_death_return_flags,
     compute_preplay_grading_report,
+    compute_wrong_place_flags,
+    count_recording_deaths,
     evaluate_preplay_quality_bars,
     format_preplay_grading_comparison,
     not_measurable_bars,
@@ -26,6 +30,7 @@ from eq_agent_trainer.contract import (
     AgentObservation,
     CombatIntent,
     GoalDirective,
+    GroupMemberObs,
     LocomotionIntent,
     TargetAction,
     TrajectoryFileHeader,
@@ -48,6 +53,9 @@ from eq_agent_trainer.model import TacticalPolicyNet, save_policy_weights
 from eq_agent_trainer.train_bc import (
     BCTrainConfig,
     EpisodeActionPredictions,
+    PreparedEpisode,
+    collate_windows,
+    compute_bc_chunk_loss,
     load_episodes_from_paths,
     match_events_within_tolerance,
     prepare_episode,
@@ -1113,3 +1121,615 @@ def test_grade_bc_cli_and_side_by_side_formatter(tmp_path: Path) -> None:
     assert len(loaded_eps) == 1
     assert loaded_eps[0].post_death_return is not None
     assert not bool(np.any(loaded_eps[0].post_death_return))
+
+
+def test_dead_or_unconscious_flags_and_counterexample_tick_before_death() -> None:
+    """Dead/unconscious flags only ticks whose observation shows dead or unconscious."""
+    obs_alive = _make_obs(tick_ms=1000, posture="Standing")
+    obs_just_before = dataclasses.replace(
+        _make_obs(tick_ms=1100, posture="Standing"),
+        self_state=dataclasses.replace(obs_alive.self_state, hp_pct=1, unconscious=False),
+    )
+    obs_unconscious = dataclasses.replace(
+        _make_obs(tick_ms=1200, posture="Standing"),
+        self_state=dataclasses.replace(obs_alive.self_state, hp_pct=0, unconscious=True),
+    )
+    obs_dead = _make_obs(
+        tick_ms=1300,
+        posture="Dead",
+        events=(AgentEvent(kind="SelfDied"),),
+    )
+    obs_after = _make_obs(tick_ms=1400, posture="Standing")
+    frames = [
+        _make_frame(obs_alive, tick_id=1),
+        _make_frame(obs_just_before, tick_id=2),
+        _make_frame(obs_unconscious, tick_id=3),
+        _make_frame(obs_dead, tick_id=4),
+        _make_frame(obs_after, tick_id=5),
+    ]
+
+    # Tick immediately before death (1% HP, alive & conscious) MUST count (False).
+    assert compute_dead_or_unconscious_flags(frames) == [False, False, True, True, False]
+    assert count_recording_deaths(frames) == 1
+
+
+def test_wrong_place_flags_viewer_only_boundary_and_gap_reset() -> None:
+    """Wrong-place flags only the misperceiving viewer, keeps others & outside ticks in."""
+
+    def _slot_obs(
+        *,
+        tick_ms: int,
+        self_sid: int,
+        self_pos: tuple[float, float, float],
+        seen_members: tuple[tuple[int, tuple[float, float, float] | None], ...],
+        nearby_members: tuple[tuple[int, tuple[float, float, float]], ...] = (),
+    ) -> AgentObservation:
+        base = _make_obs(tick_ms=tick_ms, goal_kind="HoldCamp")
+        group = tuple(
+            GroupMemberObs(
+                roster_index=i,
+                name="",
+                spawn_id=sid,
+                revision=1,
+                class_id=1,
+                hp_pct=100,
+                pos=pos,
+                distance=(
+                    None if pos is None else float(np.linalg.norm(np.subtract(pos, self_pos)))
+                ),
+                is_leader=(i == 0),
+            )
+            for i, (sid, pos) in enumerate(seen_members)
+        )
+        nearby = tuple(
+            dataclasses.replace(
+                make_actor(spawn_id=sid, revision=1, distance=10.0, hp_pct=100),
+                kind="Player",
+                hostility="Friendly",
+                attackable=False,
+                goal_authorized=False,
+                pos=pos,
+                is_group_member=True,
+            )
+            for sid, pos in nearby_members
+        )
+        return dataclasses.replace(
+            base,
+            self_state=dataclasses.replace(base.self_state, spawn_id=self_sid, pos=self_pos),
+            group=group,
+            nearby=nearby if nearby else base.nearby,
+        )
+
+    p_camp = (10.0, 20.0, 0.0)
+    p_near = (15.0, 20.0, 0.0)
+    p_far = (500.0, 20.0, 0.0)
+
+    frames: list[TrajectoryFrame] = []
+    # t=0 (just outside stretch): all 3 see each other accurately -> none flagged.
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1000,
+                self_sid=101,
+                self_pos=p_camp,
+                seen_members=((102, p_near), (103, p_camp)),
+            ),
+            agent_id=1,
+            tick_id=1,
+        )
+    )
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1000,
+                self_sid=102,
+                self_pos=p_near,
+                seen_members=((101, p_camp), (103, p_camp)),
+            ),
+            agent_id=2,
+            tick_id=1,
+        )
+    )
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1000,
+                self_sid=103,
+                self_pos=p_camp,
+                seen_members=((101, p_camp), (102, p_near)),
+            ),
+            agent_id=3,
+            tick_id=1,
+        )
+    )
+
+    # t=1 (inside stretch via obs.group): slot 2 is at p_far, slot 1 still sees slot 2 at p_camp
+    # (490u off), while slot 3 sees slot 2 accurately at p_far. Only slot 1 is flagged!
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1100,
+                self_sid=101,
+                self_pos=p_camp,
+                seen_members=((102, p_camp), (103, p_camp)),
+            ),
+            agent_id=1,
+            tick_id=2,
+        )
+    )
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1100,
+                self_sid=102,
+                self_pos=p_far,
+                seen_members=((101, p_camp), (103, p_camp)),
+            ),
+            agent_id=2,
+            tick_id=2,
+        )
+    )
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1100,
+                self_sid=103,
+                self_pos=p_camp,
+                seen_members=((101, p_camp), (102, p_far)),
+            ),
+            agent_id=3,
+            tick_id=2,
+        )
+    )
+
+    # t=2 (inside stretch via obs.nearby when obs.group pos is None): still flags only slot 1!
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1200,
+                self_sid=101,
+                self_pos=p_camp,
+                seen_members=((102, None), (103, p_camp)),
+                nearby_members=((102, p_camp),),
+            ),
+            agent_id=1,
+            tick_id=3,
+        )
+    )
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1200,
+                self_sid=102,
+                self_pos=p_far,
+                seen_members=((101, p_camp), (103, p_camp)),
+            ),
+            agent_id=2,
+            tick_id=3,
+        )
+    )
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1200,
+                self_sid=103,
+                self_pos=p_camp,
+                seen_members=((101, p_camp), (102, p_far)),
+            ),
+            agent_id=3,
+            tick_id=3,
+        )
+    )
+
+    # t=3 (just after stretch ends): slot 1 catches up to p_far -> none flagged!
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1300,
+                self_sid=101,
+                self_pos=p_camp,
+                seen_members=((102, p_far), (103, p_camp)),
+            ),
+            agent_id=1,
+            tick_id=4,
+        )
+    )
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1300,
+                self_sid=102,
+                self_pos=p_far,
+                seen_members=((101, p_camp), (103, p_camp)),
+            ),
+            agent_id=2,
+            tick_id=4,
+        )
+    )
+    frames.append(
+        _make_frame(
+            _slot_obs(
+                tick_ms=1300,
+                self_sid=103,
+                self_pos=p_camp,
+                seen_members=((101, p_camp), (102, p_far)),
+            ),
+            agent_id=3,
+            tick_id=4,
+        )
+    )
+
+    flags = compute_wrong_place_flags(frames)
+    assert flags == [
+        False,
+        False,
+        False,  # t=0 outside stretch
+        True,
+        False,
+        False,  # t=1 only viewer slot 1 flagged; slots 2 & 3 stay in
+        True,
+        False,
+        False,  # t=2 only viewer slot 1 flagged via nearby; slots 2 & 3 stay in
+        False,
+        False,
+        False,  # t=3 outside stretch
+    ]
+
+    # A recording gap separating slot 1's frame at index 3 from slot 2's frame at index 4 prevents
+    # cross-gap matching at index 3.
+    flags_gap = compute_wrong_place_flags(frames, gap_offsets=(4,))
+    assert flags_gap[3] is False
+    assert flags_gap[6] is True
+
+
+def test_learning_loss_masks_excluded_ticks_without_resetting_gru() -> None:
+    """Wrong-place and dead/unconscious ticks contribute zero loss while GRU state steps through."""
+    import torch
+
+    torch.manual_seed(7)
+    mob_a = make_actor(spawn_id=801, revision=1, distance=8.0, hp_pct=80)
+    mob_b = make_actor(spawn_id=802, revision=1, distance=10.0, hp_pct=90)
+    cfg = BCTrainConfig(burn_in=0, train_len=12, device="cpu", use_bf16=False)
+
+    frames = []
+    for t in range(12):
+        obs = _make_obs(
+            tick_ms=1000 + t * 100,
+            role="MainTank",
+            goal_kind="HoldCamp",
+            nearby=(mob_a, mob_b),
+            target=mob_a,
+            auto_attack_on=False,
+        )
+        if t == 7:
+            obs = dataclasses.replace(
+                obs, self_state=dataclasses.replace(obs.self_state, unconscious=True)
+            )
+        frames.append(
+            _make_frame(
+                obs,
+                agent_id=1,
+                tick_id=t + 1,
+                loco_kind="Idle",
+                auto_attack=(True if t in (3, 5, 8) else None),
+            )
+        )
+
+    wrong_flags = [t in (4, 5, 6) for t in range(12)]
+    ep = prepare_episode((1, 1, 1), frames, cfg, wrong_place_flags=wrong_flags)
+    assert list(ep.dead_or_unconscious) == [t == 7 for t in range(12)]
+    assert list(ep.wrong_place) == wrong_flags
+    assert not bool(np.any(ep.recurrent_reset))
+
+    model = TacticalPolicyNet()
+    model.eval()
+
+    batch_base = collate_windows([ep], [(0, 0)], burn_in=0, train_len=12, device="cpu")
+    assert batch_base.exclude_from_loss is not None
+    assert batch_base.exclude_from_loss[0].tolist() == [t in (4, 5, 6, 7) for t in range(12)]
+    assert not bool(batch_base.recurrent_reset.any().item())
+
+    loss_base, stats_base = compute_bc_chunk_loss(model, batch_base, cfg, collect_preds=True)
+    # 12 ticks total - 4 excluded (t=4,5,6 wrong_place + t=7 unconscious) = 8 supervised steps.
+    assert stats_base["supervised_steps"] == 8
+    # Predictions remain valid on all 12 ticks so downstream grading can show with vs without.
+    assert int(stats_base["_batch_preds"]["atk_valid"].sum()) == 12
+
+    # 1) Changing labels INSIDE the excluded stretch (t=4..7) must leave loss identical!
+    batch_mut_excl = collate_windows([ep], [(0, 0)], burn_in=0, train_len=12, device="cpu")
+    batch_mut_excl.auto_attack[0, 5] = 0
+    batch_mut_excl.locomotion_mode[0, 4:8] = 2
+    loss_mut_excl, _ = compute_bc_chunk_loss(model, batch_mut_excl, cfg)
+    assert torch.allclose(loss_base, loss_mut_excl, atol=1e-7)
+
+    # 2) Counter-example: changing a label at t=3 (just BEFORE the stretch) MUST change loss!
+    batch_mut_before = collate_windows([ep], [(0, 0)], burn_in=0, train_len=12, device="cpu")
+    batch_mut_before.auto_attack[0, 3] = 0
+    loss_mut_before, _ = compute_bc_chunk_loss(model, batch_mut_before, cfg)
+    assert not torch.allclose(loss_base, loss_mut_before, atol=1e-6)
+
+    # 3) GRU memory continuity: perturbing inputs at t=5 (inside masked stretch) MUST change
+    # post-stretch logits at t=8 (proving recurrent state stepped through without resetting).
+    h0 = model.initial_hidden(1, device=torch.device("cpu"))
+    out_orig, _ = model.forward_sequence(
+        batch_base.self_vec,
+        batch_base.entities,
+        batch_base.entity_mask,
+        batch_base.group,
+        batch_base.group_mask,
+        h0,
+        batch_base.recurrent_reset,
+    )
+    perturbed_self = batch_base.self_vec.clone()
+    perturbed_self[0, 5] += 5.0
+    out_pert, _ = model.forward_sequence(
+        perturbed_self,
+        batch_base.entities,
+        batch_base.entity_mask,
+        batch_base.group,
+        batch_base.group_mask,
+        h0,
+        batch_base.recurrent_reset,
+    )
+    assert not torch.allclose(out_orig.auto_attack_logits[0, 8], out_pert.auto_attack_logits[0, 8])
+
+
+def test_unusable_threshold_without_decides_per_run_and_coupled_attack_misses() -> None:
+    """`>10%` excluded marks unusable, `<=10%` usable, without decides, per-run + deaths print."""
+    mob_a = make_actor(spawn_id=901, revision=1, distance=8.0, hp_pct=80)
+    mob_b = make_actor(spawn_id=902, revision=1, distance=12.0, hp_pct=90)
+    cfg = BCTrainConfig(burn_in=0, train_len=24, device="cpu", use_bf16=False)
+
+    def _build_ep(
+        run_name: str,
+        n_ticks: int,
+        *,
+        wrong_idxs: set[int],
+        unconscious_idxs: set[int],
+        deaths: int,
+        atk_ticks: set[int],
+        select_ticks: set[int],
+        session_id: int,
+    ) -> tuple[PreparedEpisode, EpisodeActionPredictions]:
+        frames = []
+        for t in range(n_ticks):
+            obs = _make_obs(
+                tick_ms=1000 + t * 100,
+                role="MainTank",
+                goal_kind="HoldCamp",
+                nearby=(mob_a, mob_b),
+                target=None if t in select_ticks else mob_a,
+                auto_attack_on=False,
+            )
+            if t in unconscious_idxs:
+                obs = dataclasses.replace(
+                    obs, self_state=dataclasses.replace(obs.self_state, unconscious=True)
+                )
+            frames.append(
+                _make_frame(
+                    obs,
+                    agent_id=1,
+                    session_id=session_id,
+                    tick_id=t + 1,
+                    target_action=(
+                        TargetAction(kind="Select", spawn_id=901, revision=1)
+                        if t in select_ticks
+                        else None
+                    ),
+                    auto_attack=(True if t in atk_ticks else None),
+                )
+            )
+        ep = prepare_episode(
+            (1, session_id, 1),
+            frames,
+            cfg,
+            is_group=True,
+            wrong_place_flags=[t in wrong_idxs for t in range(n_ticks)],
+            recording_name=run_name,
+            recording_deaths=deaths,
+        )
+        pred = EpisodeActionPredictions.empty(n_ticks)
+        pred.mode_valid[:] = True
+        pred.ptr_valid[:] = True
+        pred.atk_valid[:] = True
+        pred.ab_valid[:] = True
+        pred.pos_valid[:] = True
+        pred.mode_pred[:] = ep.locomotion_mode
+        pred.ptr_pred[:] = ep.target_ptr
+        pred.atk_pred[:] = ep.auto_attack
+        return ep, pred
+
+    ten_bars = PrePlayQualityBars(
+        min_target_choice_events=100,
+        min_tank_target_change_events=100,
+        min_taunt_events=100,
+        min_auto_attack_events=10,
+    )
+
+    # 1) Exactly 10.0% excluded (2 / 20 playing ticks) -> USABLE (`unusable=False`).
+    # Deliberately miss BOTH auto-attack toggles on the 2 excluded ticks while getting all 10
+    # remaining toggles right -> WITHOUT passes (`may_play=True`), WITH fails (`10/12 = 83.3%`).
+    ep_ok, pred_ok = _build_ep(
+        "T1107",
+        20,
+        wrong_idxs={18},
+        unconscious_idxs={19},
+        deaths=0,
+        atk_ticks=set(range(10)) | {18, 19},
+        select_ticks=set(),
+        session_id=1,
+    )
+    pred_ok.atk_pred[18] = 0
+    pred_ok.atk_pred[19] = 0
+    rep_ok = compute_preplay_grading_report([ep_ok], [pred_ok], bars=ten_bars)
+    assert rep_ok.unusable is False
+    assert rep_ok.excluded_playing_fraction == pytest.approx(0.10)
+    assert rep_ok.bars_passed["auto_attack"] is True
+    assert rep_ok.may_play is True
+    assert rep_ok.with_excluded is not None
+    assert rep_ok.with_excluded.bars_passed["auto_attack"] is False
+    assert rep_ok.with_excluded.may_play is False
+
+    # 2) Minimum bar event counts count what is LEFT: 11 toggles total minus 2 excluded -> 9 left
+    # (< min_auto_attack_events=10) -> WITHOUT is not measurable (`None`), WITH is measurable!
+    ep_short, pred_short = _build_ep(
+        "T1107",
+        20,
+        wrong_idxs={18},
+        unconscious_idxs={19},
+        deaths=0,
+        atk_ticks=set(range(9)) | {18, 19},
+        select_ticks=set(),
+        session_id=2,
+    )
+    rep_short = compute_preplay_grading_report([ep_short], [pred_short], bars=ten_bars)
+    assert rep_short.bars_passed["auto_attack"] is None
+    assert rep_short.with_excluded is not None
+    assert rep_short.with_excluded.bars_passed["auto_attack"] is True
+
+    # 3) Strictly > 10% excluded (2 / 19 = 10.53%) -> UNUSABLE (`unusable=True`, `may_play=False`)!
+    ep_bad, pred_bad = _build_ep(
+        "T1108",
+        19,
+        wrong_idxs={17, 18},
+        unconscious_idxs=set(),
+        deaths=2,
+        atk_ticks=set(range(10)),
+        select_ticks={4},
+        session_id=3,
+    )
+    # One attack miss coupled with a missed target change at t=4, plus one uncoupled miss at t=6.
+    pred_bad.ptr_pred[4] = 0
+    pred_bad.atk_pred[4] = 0
+    pred_bad.atk_pred[6] = 0
+    assert compute_auto_attack_misses_on_target_change_tick([ep_bad], [pred_bad]) == 1
+
+    rep_both = compute_preplay_grading_report([ep_ok, ep_bad], [pred_ok, pred_bad], bars=ten_bars)
+    assert rep_both.unusable is True
+    assert rep_both.may_play is False
+    assert rep_both.deaths == 2
+    assert len(rep_both.per_run) == 2
+    assert rep_both.per_run[0].name == "T1107"
+    assert rep_both.per_run[0].unusable is False
+    assert rep_both.per_run[0].deaths == 0
+    assert rep_both.per_run[1].name == "T1108"
+    assert rep_both.per_run[1].unusable is True
+    assert rep_both.per_run[1].deaths == 2
+    assert rep_both.per_run[1].without_excluded.all.auto_attack_misses_on_target_change_tick == 1
+
+    rendered = format_preplay_grading_comparison(rep_both)
+    assert "UNUSABLE (>10%)" in rendered
+    assert "T1107 [deaths=0, usable" in rendered
+    assert "T1108 [deaths=2, UNUSABLE (>10%)" in rendered
+    assert "Together WITH left-out wrong-place & dead/unconscious ticks" in rendered
+    assert "all:atk_miss_on_tgt_change" in rendered
+
+
+def test_load_episodes_populates_wrong_place_dead_and_run_label_from_eqtraj(
+    tmp_path: Path,
+) -> None:
+    """`load_episodes_from_paths` derives run label (`T9999`), deaths, wrong-place & dead flags."""
+    p_camp = (10.0, 20.0, 0.0)
+    p_far = (500.0, 20.0, 0.0)
+
+    def _slot_obs(
+        tick_ms: int,
+        self_sid: int,
+        self_pos: tuple[float, float, float],
+        other_sid: int,
+        other_pos: tuple[float, float, float],
+        *,
+        unconscious: bool = False,
+        events: tuple[AgentEvent, ...] = (),
+    ) -> AgentObservation:
+        base = _make_obs(tick_ms=tick_ms, goal_kind="HoldCamp", events=events)
+        gm = GroupMemberObs(
+            roster_index=0,
+            name="",
+            spawn_id=other_sid,
+            revision=1,
+            class_id=1,
+            hp_pct=100,
+            pos=other_pos,
+            distance=float(np.linalg.norm(np.subtract(other_pos, self_pos))),
+            is_leader=False,
+        )
+        return dataclasses.replace(
+            base,
+            self_state=dataclasses.replace(
+                base.self_state, spawn_id=self_sid, pos=self_pos, unconscious=unconscious
+            ),
+            group=(gm,),
+        )
+
+    frames = [
+        # t=0: normal agreement
+        _make_frame(_slot_obs(1000, 101, p_camp, 102, p_camp), agent_id=1, session_id=1, tick_id=1),
+        _make_frame(_slot_obs(1000, 102, p_camp, 101, p_camp), agent_id=2, session_id=2, tick_id=1),
+        # t=1: slot 1 sees slot 2 at p_camp while slot 2 is at p_far -> only slot 1 wrong_place!
+        _make_frame(_slot_obs(1100, 101, p_camp, 102, p_camp), agent_id=1, session_id=1, tick_id=2),
+        _make_frame(
+            _slot_obs(1100, 102, p_far, 101, p_camp, unconscious=True),
+            agent_id=2,
+            session_id=2,
+            tick_id=2,
+        ),
+        # t=2: slot 2 dies
+        _make_frame(_slot_obs(1200, 101, p_camp, 102, p_far), agent_id=1, session_id=1, tick_id=3),
+        _make_frame(
+            _slot_obs(1200, 102, p_far, 101, p_camp, events=(AgentEvent(kind="SelfDied"),)),
+            agent_id=2,
+            session_id=2,
+            tick_id=3,
+        ),
+    ]
+    run_path = tmp_path / "T9999" / "out" / "run.eqtraj"
+    run_path.parent.mkdir(parents=True)
+    hdr = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    write_eqtraj(run_path, hdr, frames)
+    write_recording_report(
+        run_path,
+        RecordingReport(
+            frames=len(frames),
+            bytes=run_path.stat().st_size,
+            lost=0,
+            error=None,
+            observation_revision=OBSERVATION_REVISION,
+            group_lines_spoken=False,
+            target_tie_rule_version=3,
+            assists_requested=0,
+        ),
+    )
+
+    eps = load_episodes_from_paths(
+        [run_path],
+        BCTrainConfig(burn_in=0, train_len=8, device="cpu", use_bf16=False),
+        featurizer_config=FeaturizerConfig(allow_steer=False),
+    )
+    by_slot = {int(ep.key[0]): ep for ep in eps}
+    assert set(by_slot.keys()) == {1, 2}
+    assert by_slot[1].recording_name == "T9999"
+    assert by_slot[2].recording_name == "T9999"
+    assert by_slot[1].recording_deaths == 1
+    assert by_slot[2].recording_deaths == 1
+    assert by_slot[1].wrong_place is not None and list(by_slot[1].wrong_place) == [
+        False,
+        True,
+        False,
+    ]
+    assert by_slot[2].wrong_place is not None and list(by_slot[2].wrong_place) == [
+        False,
+        False,
+        False,
+    ]
+    assert by_slot[2].dead_or_unconscious is not None and list(by_slot[2].dead_or_unconscious) == [
+        False,
+        True,
+        False,
+    ]
