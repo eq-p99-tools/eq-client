@@ -1,0 +1,11 @@
+{
+  "guild_id": 100000000000000001,
+  "allowed_channel_ids": [
+    200000000000000001,
+    200000000000000002
+  ],
+  "model_host_url": "http://127.0.0.1:8765",
+  "token_file": "C:/Users/fluxa/.config/eq-chat-discord/token.txt",
+  "per_user_per_minute": 5,
+  "model_timeout_seconds": 30
+}
