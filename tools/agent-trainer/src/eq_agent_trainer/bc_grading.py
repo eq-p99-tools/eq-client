@@ -56,9 +56,11 @@ POLICY_GOALS: frozenset[str] = frozenset(
 # The host copies the camp's center from the plan, so this only absorbs float rounding.
 CAMP_CENTER_EPS: float = 0.5
 # World-unit position discrepancy between a viewer's group/nearby observation of a teammate and
-# that teammate's own recorded self position at a synchronous tick. Normal 1-tick motion lag is
-# under ~10 units; actual stale/wrong-place stretches after a death are 80+ to 1700+ units.
+# that teammate's own recorded self position at a synchronous tick. Normal fast-runner update lag
+# can briefly reach 56-66 units for 0.2-0.5 s before snapping back to <1 unit, whereas real
+# wrong-place stretches stay >=50 units for at least 1,000 ms (1.0 s) on the recording's clock.
 WRONG_PLACE_MIN_ERROR: float = 50.0
+WRONG_PLACE_MIN_DURATION_MS: int = 1000
 WRONG_PLACE_MAX_CLOCK_DELTA_MS: int = 500
 # A run whose excluded playing ticks (wrong-place + dead/unconscious) exceed 10 % is unusable.
 MAX_USABLE_EXCLUDED_PLAYING_FRACTION: float = 0.10
@@ -383,20 +385,36 @@ def compute_wrong_place_flags(
     gap_offsets: Sequence[int] = (),
     *,
     min_pos_error: float = WRONG_PLACE_MIN_ERROR,
+    min_duration_ms: int = WRONG_PLACE_MIN_DURATION_MS,
     max_clock_delta_ms: int = WRONG_PLACE_MAX_CLOCK_DELTA_MS,
 ) -> list[bool]:
-    """Flag ticks where a viewer sees another group member far from their recorded position.
+    """Flag sustained stretches where a viewer sees another group member far from their position.
 
-    Found strictly from the recording alone (never from model answers), and flagged ONLY for
-    the character whose observation shows the other member at a wrong place; the other characters
-    stay unflagged unless their own observations also disagree. Recording gaps reset cross-slot
-    position matching.
+    Found strictly from the recording alone (never from model answers), and tracked per viewer
+    AND per member seen (`(viewer, other_agent)`) so short blips of two members never add up.
+    A stretch is a contiguous run of a viewer's frames where that member is seen at
+    `>= min_pos_error`. A clean tick for that member, an unseen member, a change of zone, or a
+    recording gap ends the stretch, and pieces are never joined. When a stretch spans at least
+    `min_duration_ms` (`clock[last] - clock[first] >= 1,000 ms`), every tick in the stretch is
+    flagged, including its first second.
     """
     n = len(frames)
     if n == 0:
         return []
+    req_dur_ms = max(0, int(min_duration_ms))
     flags = [False] * n
     clock = _recording_clock_ms(frames)
+
+    def _flush_pair(runs: dict[tuple[int, int], list[int]], viewer_id: int, other_id: int) -> None:
+        run = runs.pop((viewer_id, other_id), None)
+        if run and (clock[run[-1]] - clock[run[0]]) >= req_dur_ms:
+            for idx in run:
+                flags[idx] = True
+
+    def _flush_viewer(runs: dict[tuple[int, int], list[int]], viewer_id: int) -> None:
+        for v_id, o_id in [k for k in runs if k[0] == viewer_id]:
+            _flush_pair(runs, v_id, o_id)
+
     start = 0
     for end in (*gap_offsets, n):
         if end <= start:
@@ -429,12 +447,20 @@ def compute_wrong_place_flags(
             pos_list = [p[1] for p in pts]
             timelines_by_zone_spawn[(zone, spawn_id)].append((agent, ts_list, pos_list))
 
+        # Track consecutive wrong ticks per `(viewer, other_agent)` within one zone & gap span.
+        active_runs: dict[tuple[int, int], list[int]] = {}
+        active_zone: dict[int, str] = {}
+
         for i in range(start, end):
             frame = frames[i]
             viewer = int(frame.agent_id)
             obs = frame.obs
             zone = str(obs.zone)
             t_v = clock[i]
+
+            if active_zone.get(viewer) != zone:
+                _flush_viewer(active_runs, viewer)
+                active_zone[viewer] = zone
 
             seen_members: list[tuple[int, tuple[float, float, float]]] = []
             for gm in obs.group:
@@ -444,13 +470,13 @@ def compute_wrong_place_flags(
                 if actor.is_group_member:
                     seen_members.append((int(actor.spawn_id), actor.pos))
 
-            wrong = False
+            wrong_others: set[int] = set()
             for seen_sid, seen_pos in seen_members:
                 candidates = timelines_by_zone_spawn.get((zone, seen_sid))
                 if not candidates:
                     continue
                 for other_agent, ts_list, pos_list in candidates:
-                    if other_agent == viewer:
+                    if other_agent == viewer or other_agent in wrong_others:
                         continue
                     idx = bisect.bisect_left(ts_list, t_v)
                     best_dt: int | None = None
@@ -467,11 +493,18 @@ def compute_wrong_place_flags(
                         and best_pos is not None
                         and math.dist(seen_pos, best_pos) >= min_pos_error
                     ):
-                        wrong = True
-                        break
-                if wrong:
-                    break
-            flags[i] = wrong
+                        wrong_others.add(other_agent)
+
+            # Any previously active member who is now clean or unseen ends its stretch.
+            for v_id, o_id in [
+                k for k in active_runs if k[0] == viewer and k[1] not in wrong_others
+            ]:
+                _flush_pair(active_runs, v_id, o_id)
+            for other_agent in wrong_others:
+                active_runs.setdefault((viewer, other_agent), []).append(i)
+
+        for v_id, o_id in list(active_runs):
+            _flush_pair(active_runs, v_id, o_id)
         start = end
     return flags
 

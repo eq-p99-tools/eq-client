@@ -1359,7 +1359,7 @@ def test_wrong_place_flags_viewer_only_boundary_and_gap_reset() -> None:
         )
     )
 
-    flags = compute_wrong_place_flags(frames)
+    flags = compute_wrong_place_flags(frames, min_duration_ms=0)
     assert flags == [
         False,
         False,
@@ -1377,7 +1377,7 @@ def test_wrong_place_flags_viewer_only_boundary_and_gap_reset() -> None:
 
     # A recording gap separating slot 1's frame at index 3 from slot 2's frame at index 4 prevents
     # cross-gap matching at index 3.
-    flags_gap = compute_wrong_place_flags(frames, gap_offsets=(4,))
+    flags_gap = compute_wrong_place_flags(frames, gap_offsets=(4,), min_duration_ms=0)
     assert flags_gap[3] is False
     assert flags_gap[6] is True
 
@@ -1767,27 +1767,37 @@ def test_load_episodes_populates_wrong_place_dead_and_run_label_from_eqtraj(
             group=(gm,),
         )
 
-    frames = [
-        # t=0: normal agreement
-        _make_frame(_slot_obs(1000, 101, p_camp, 102, p_camp), agent_id=1, session_id=1, tick_id=1),
-        _make_frame(_slot_obs(1000, 102, p_camp, 101, p_camp), agent_id=2, session_id=2, tick_id=1),
-        # t=1: slot 1 sees slot 2 at p_camp while slot 2 is at p_far -> only slot 1 wrong_place!
-        _make_frame(_slot_obs(1100, 101, p_camp, 102, p_camp), agent_id=1, session_id=1, tick_id=2),
-        _make_frame(
-            _slot_obs(1100, 102, p_far, 101, p_camp, unconscious=True),
-            agent_id=2,
-            session_id=2,
-            tick_id=2,
-        ),
-        # t=2: slot 2 dies
-        _make_frame(_slot_obs(1200, 101, p_camp, 102, p_far), agent_id=1, session_id=1, tick_id=3),
-        _make_frame(
-            _slot_obs(1200, 102, p_far, 101, p_camp, events=(AgentEvent(kind="SelfDied"),)),
-            agent_id=2,
-            session_id=2,
-            tick_id=3,
-        ),
-    ]
+    frames: list[TrajectoryFrame] = []
+    # t=0: normal agreement; t=1..11 (11 ticks = 1,000 ms span): slot 1 sees slot 2 at p_camp
+    # while slot 2 is at p_far -> only slot 1 wrong_place!; t=12: slot 2 dies & slot 1 catches up.
+    for t in range(13):
+        ms = 1000 + t * 100
+        s2_pos = p_camp if t == 0 else p_far
+        s1_sees_s2 = p_camp if t <= 11 else p_far
+        frames.append(
+            _make_frame(
+                _slot_obs(ms, 101, p_camp, 102, s1_sees_s2),
+                agent_id=1,
+                session_id=1,
+                tick_id=t + 1,
+            )
+        )
+        frames.append(
+            _make_frame(
+                _slot_obs(
+                    ms,
+                    102,
+                    s2_pos,
+                    101,
+                    p_camp,
+                    unconscious=(t == 5),
+                    events=(AgentEvent(kind="SelfDied"),) if t == 12 else (),
+                ),
+                agent_id=2,
+                session_id=2,
+                tick_id=t + 1,
+            )
+        )
     run_path = tmp_path / "T9999" / "out" / "run.eqtraj"
     run_path.parent.mkdir(parents=True)
     hdr = TrajectoryFileHeader(
@@ -1814,7 +1824,7 @@ def test_load_episodes_populates_wrong_place_dead_and_run_label_from_eqtraj(
 
     eps = load_episodes_from_paths(
         [run_path],
-        BCTrainConfig(burn_in=0, train_len=8, device="cpu", use_bf16=False),
+        BCTrainConfig(burn_in=0, train_len=16, device="cpu", use_bf16=False),
         featurizer_config=FeaturizerConfig(allow_steer=False),
     )
     by_slot = {int(ep.key[0]): ep for ep in eps}
@@ -1824,17 +1834,141 @@ def test_load_episodes_populates_wrong_place_dead_and_run_label_from_eqtraj(
     assert by_slot[1].recording_deaths == 1
     assert by_slot[2].recording_deaths == 1
     assert by_slot[1].wrong_place is not None and list(by_slot[1].wrong_place) == [
-        False,
-        True,
-        False,
+        t in range(1, 12) for t in range(13)
     ]
-    assert by_slot[2].wrong_place is not None and list(by_slot[2].wrong_place) == [
-        False,
-        False,
-        False,
-    ]
+    assert by_slot[2].wrong_place is not None and list(by_slot[2].wrong_place) == [False] * 13
     assert by_slot[2].dead_or_unconscious is not None and list(by_slot[2].dead_or_unconscious) == [
-        False,
-        True,
-        False,
+        t == 5 for t in range(13)
     ]
+
+
+def test_wrong_place_sustained_clock_rule_and_per_member_breaks() -> None:
+    """Clock-based 1.0 s rule: 0.9 s stays in, 1.0 s falls out, per-member/gap/unseen/zone break."""
+    p_camp = (10.0, 20.0, 0.0)
+    p_fast = (75.0, 20.0, 0.0)  # 65 units off
+    p_drift = (96.0, 20.0, 0.0)  # 86 units off
+
+    def _triple(
+        t: int,
+        *,
+        s2_pos: tuple[float, float, float] = p_camp,
+        s3_pos: tuple[float, float, float] = p_camp,
+        s1_sees_s2: tuple[float, float, float] | None = p_camp,
+        s1_sees_s3: tuple[float, float, float] | None = p_camp,
+        zone: str = "qeytoqrg",
+    ) -> list[TrajectoryFrame]:
+        ms = 1000 + t * 100
+        b1 = _make_obs(tick_ms=ms, goal_kind="HoldCamp")
+        b2 = _make_obs(tick_ms=ms, goal_kind="HoldCamp")
+        b3 = _make_obs(tick_ms=ms, goal_kind="HoldCamp")
+
+        def _gm(
+            ridx: int,
+            sid: int,
+            pos: tuple[float, float, float] | None,
+            ref: tuple[float, float, float],
+        ) -> GroupMemberObs:
+            return GroupMemberObs(
+                roster_index=ridx,
+                name="",
+                spawn_id=None if pos is None else sid,
+                revision=None if pos is None else 1,
+                class_id=1,
+                hp_pct=100,
+                pos=pos,
+                distance=(None if pos is None else float(np.linalg.norm(np.subtract(pos, ref)))),
+                is_leader=(sid == 101),
+            )
+
+        obs1 = dataclasses.replace(
+            b1,
+            zone=zone,
+            self_state=dataclasses.replace(b1.self_state, spawn_id=101, pos=p_camp),
+            group=(_gm(0, 102, s1_sees_s2, p_camp), _gm(1, 103, s1_sees_s3, p_camp)),
+        )
+        obs2 = dataclasses.replace(
+            b2,
+            zone=zone,
+            self_state=dataclasses.replace(b2.self_state, spawn_id=102, pos=s2_pos),
+            group=(_gm(0, 101, p_camp, s2_pos), _gm(1, 103, s3_pos, s2_pos)),
+        )
+        obs3 = dataclasses.replace(
+            b3,
+            zone=zone,
+            self_state=dataclasses.replace(b3.self_state, spawn_id=103, pos=s3_pos),
+            group=(_gm(0, 101, p_camp, s3_pos), _gm(1, 102, s2_pos, s3_pos)),
+        )
+        return [
+            _make_frame(obs1, agent_id=1, session_id=1, tick_id=t + 1),
+            _make_frame(obs2, agent_id=2, session_id=2, tick_id=t + 1),
+            _make_frame(obs3, agent_id=3, session_id=3, tick_id=t + 1),
+        ]
+
+    # 1) 0.9 s (ticks 1..10 -> 10 ticks, clock span 900 ms < 1,000 ms) stays in!
+    f_0p9: list[TrajectoryFrame] = []
+    for t in range(12):
+        off = 1 <= t <= 10
+        f_0p9.extend(_triple(t, s2_pos=(p_drift if off else p_camp), s1_sees_s2=p_camp))
+    assert compute_wrong_place_flags(f_0p9) == [False] * len(f_0p9)
+
+    # 2) 1.0 s (ticks 1..11 -> 11 ticks, clock span 1,000 ms) falls out whole from tick 1!
+    f_1p0: list[TrajectoryFrame] = []
+    for t in range(13):
+        off = 1 <= t <= 11
+        f_1p0.extend(_triple(t, s2_pos=(p_drift if off else p_camp), s1_sees_s2=p_camp))
+    fl_1p0 = compute_wrong_place_flags(f_1p0)
+    assert fl_1p0[0::3] == [1 <= t <= 11 for t in range(13)]
+    assert fl_1p0[1::3] == [False] * 13
+    assert fl_1p0[2::3] == [False] * 13
+
+    # 3) Fast runner (6 ticks = 500 ms at 65 u) stays in; 13 ticks at 86 u falls out whole.
+    f_fast: list[TrajectoryFrame] = []
+    for t in range(9):
+        off = 1 <= t <= 6
+        f_fast.extend(_triple(t, s2_pos=(p_fast if off else p_camp), s1_sees_s2=p_camp))
+    assert compute_wrong_place_flags(f_fast) == [False] * len(f_fast)
+
+    f_13: list[TrajectoryFrame] = []
+    for t in range(15):
+        off = 1 <= t <= 13
+        f_13.extend(_triple(t, s2_pos=(p_drift if off else p_camp), s1_sees_s2=p_camp))
+    assert compute_wrong_place_flags(f_13)[0::3] == [1 <= t <= 13 for t in range(15)]
+
+    # 4) Two members with 0.6 s each in a row (t=0..6 member 2 [600 ms], t=7..13 member 3 [600 ms]):
+    # 1.3 s combined for viewer 1, but tracked per member -> BOTH stay in!
+    f_two_members: list[TrajectoryFrame] = []
+    for t in range(14):
+        s2_off = t <= 6
+        s3_off = t >= 7
+        f_two_members.extend(
+            _triple(
+                t,
+                s2_pos=(p_drift if s2_off else p_camp),
+                s3_pos=(p_drift if s3_off else p_camp),
+                s1_sees_s2=p_camp,
+                s1_sees_s3=p_camp,
+            )
+        )
+    assert compute_wrong_place_flags(f_two_members) == [False] * len(f_two_members)
+
+    # 5) Recording gap in the middle of 1.6 s (17 ticks, 0..1600 ms): split at tick 8 (frame 24)
+    # -> first half 700 ms, second half 800 ms -> BOTH halves stay in! Without gap all 17 fall out.
+    f_1p6: list[TrajectoryFrame] = []
+    for t in range(17):
+        f_1p6.extend(_triple(t, s2_pos=p_drift, s1_sees_s2=p_camp))
+    assert compute_wrong_place_flags(f_1p6)[0::3] == [True] * 17
+    assert compute_wrong_place_flags(f_1p6, gap_offsets=(8 * 3,)) == [False] * len(f_1p6)
+
+    # 6) Unseen member at t=8 breaks a 1.6 s stretch into 700 ms + 700 ms -> both halves stay in!
+    f_unseen: list[TrajectoryFrame] = []
+    for t in range(17):
+        f_unseen.extend(_triple(t, s2_pos=p_drift, s1_sees_s2=(None if t == 8 else p_camp)))
+    assert compute_wrong_place_flags(f_unseen) == [False] * len(f_unseen)
+
+    # 7) Zone change at t=8 breaks a 1.6 s stretch into 700 ms + 800 ms -> both halves stay in!
+    f_zone: list[TrajectoryFrame] = []
+    for t in range(17):
+        f_zone.extend(
+            _triple(t, s2_pos=p_drift, s1_sees_s2=p_camp, zone=("qeytoqrg" if t < 8 else "qeynos2"))
+        )
+    assert compute_wrong_place_flags(f_zone) == [False] * len(f_zone)
