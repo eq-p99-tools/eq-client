@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "eq-chat-discord"
+version = "0.1.0"
+description = "Tiny Discord bot for talking to the EverQuest chat model"
+readme = "README.md"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "discord.py>=2.4.0",
+]
+
+[project.scripts]
+eq-chat-discord = "eq_chat_discord.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.9.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/eq_chat_discord"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
