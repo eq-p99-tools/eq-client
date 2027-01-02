@@ -46,17 +46,24 @@ impl Dispatch {
     }
 }
 
+/// World updates drained for one slot. `oldest` restarts at each decision.
+#[derive(Clone, Copy, Default)]
+struct Drained {
+    oldest: Option<Instant>,
+    last: Option<Instant>,
+}
+
 struct Row {
     slot: u32,
     tick: u64,
-    drained: Option<Instant>,
+    drained: Drained,
     dispatch: Dispatch,
 }
 
 pub(crate) struct Decisions {
     file: File,
     start: Instant,
-    last: BTreeMap<u32, Instant>,
+    drained: BTreeMap<u32, Drained>,
     rows: Vec<Row>,
     overflow: bool,
 }
@@ -67,14 +74,16 @@ impl Decisions {
         Ok(Self {
             file,
             start: Instant::now(),
-            last: BTreeMap::new(),
+            drained: BTreeMap::new(),
             rows: Vec::new(),
             overflow: false,
         })
     }
 
     pub(crate) fn drained(&mut self, slot: u32, when: Instant) {
-        self.last.insert(slot, when);
+        let drained = self.drained.entry(slot).or_default();
+        drained.oldest.get_or_insert(when);
+        drained.last = Some(when);
     }
 
     pub(crate) fn record(&mut self, slot: u32, tick: u64, dispatch: Dispatch) {
@@ -82,10 +91,13 @@ impl Decisions {
             self.overflow = true;
             return;
         }
+        let waiting = self.drained.entry(slot).or_default();
+        let drained = *waiting;
+        waiting.oldest = None;
         self.rows.push(Row {
             slot,
             tick,
-            drained: self.last.get(&slot).copied(),
+            drained,
             dispatch,
         });
     }
@@ -105,15 +117,18 @@ fn write_rows(mut out: impl Write, start: Instant, rows: &[Row]) -> io::Result<(
     let ns = |time: Instant| time.duration_since(start).as_nanos();
     writeln!(
         out,
-        "slot,tick_id,drained_ns,decided_ns,queued_ns,outcome,accepted,refused"
+        "slot,tick_id,oldest_ns,drained_ns,decided_ns,queued_ns,outcome,accepted,refused"
     )?;
     for row in rows {
         let d = row.dispatch;
         write!(out, "{},{},", row.slot, row.tick)?;
-        if let Some(time) = row.drained {
-            write!(out, "{}", ns(time))?;
+        for time in [row.drained.oldest, row.drained.last] {
+            if let Some(time) = time {
+                write!(out, "{}", ns(time))?;
+            }
+            write!(out, ",")?;
         }
-        write!(out, ",{},", ns(d.decided))?;
+        write!(out, "{},", ns(d.decided))?;
         if let Some(time) = d.queued {
             write!(out, "{}", ns(time))?;
         }
@@ -154,11 +169,11 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(path).unwrap(),
             concat!(
-                "slot,tick_id,drained_ns,decided_ns,queued_ns,outcome,accepted,refused\n",
-                "1,7,3000000,4000000,6000000,mixed,2,1\n",
-                "2,7,2000000,8000000,,no_command,0,0\n",
-                "3,7,,9000000,,refused,0,1\n",
-                "1,8,3000000,10000000,11000000,queued,1,0\n",
+                "slot,tick_id,oldest_ns,drained_ns,decided_ns,queued_ns,outcome,accepted,refused\n",
+                "1,7,1000000,3000000,4000000,6000000,mixed,2,1\n",
+                "2,7,2000000,2000000,8000000,,no_command,0,0\n",
+                "3,7,,,9000000,,refused,0,1\n",
+                "1,8,,3000000,10000000,11000000,queued,1,0\n",
             )
         );
     }

@@ -381,18 +381,18 @@ fn three_fighters_record_only_their_decision_commands_in_order() {
     assert_eq!(csv.lines().count(), 4, "{csv}");
     for (slot, line) in (1..=3).zip(csv.lines().skip(1)) {
         let fields: Vec<_> = line.split(',').collect();
-        assert_eq!(fields.len(), 8);
+        assert_eq!(fields.len(), 9);
         assert_eq!(fields[0], slot.to_string());
         let time = |i: usize| fields[i].parse::<u128>().unwrap();
-        assert!(time(2) <= time(3));
+        assert!(time(2) <= time(3) && time(3) <= time(4));
         if slot == 3 {
-            assert_eq!(fields[4], "");
-            assert_eq!(fields[5], "refused");
-            assert!(time(7) > 0);
+            assert_eq!(fields[5], "");
+            assert_eq!(fields[6], "refused");
+            assert!(time(8) > 0);
         } else {
-            assert!(time(3) <= time(4));
-            assert_eq!(fields[5], "queued");
-            assert!(time(6) > 0);
+            assert!(time(4) <= time(5));
+            assert_eq!(fields[6], "queued");
+            assert!(time(7) > 0);
         }
     }
 }
