@@ -39,8 +39,11 @@ from torch.utils.tensorboard import SummaryWriter
 from eq_agent_trainer.bc_grading import (
     EVENT_TOLERANCE_1S_TICKS,
     BCPrePlayReport,
+    compute_dead_or_unconscious_flags,
     compute_post_death_return_flags,
     compute_preplay_grading_report,
+    compute_wrong_place_flags,
+    count_recording_deaths,
     format_preplay_grading_comparison,
 )
 from eq_agent_trainer.constants import (
@@ -289,6 +292,13 @@ class PreparedEpisode:
     target_tank_assist_slot: np.ndarray | None = None  # int8[L] (-1 if none)
     # True on post-death walk-back/regroup ticks (`SelfDied`/`SelfRespawned` until back at camp).
     post_death_return: np.ndarray | None = None  # bool[L]
+    # True where the observation itself shows the character dead or unconscious.
+    dead_or_unconscious: np.ndarray | None = None  # bool[L]
+    # True where this viewer saw another group member far from their actual recorded position.
+    wrong_place: np.ndarray | None = None  # bool[L]
+    # Short run label (e.g. "T1108") and total SelfDied events in the source recording.
+    recording_name: str | None = None
+    recording_deaths: int = 0
 
 
 @dataclass(slots=True)
@@ -322,6 +332,9 @@ class BCChunkBatch:
     ptr_triggers_barrier: Tensor  # bool[B, W, 32] (True if ptr index mutates target)
     target_positive_mask: Tensor | None = None  # bool[B, W, 32]
     target_loss_suppressed: Tensor | None = None  # bool[B, W]
+    # True on ticks left out of learning loss (post_death_return | dead_or_unconscious |
+    # wrong_place) while still stepping GRU state forward without resetting memory.
+    exclude_from_loss: Tensor | None = None  # bool[B, W]
 
 
 @dataclass(frozen=True, slots=True)
@@ -599,6 +612,10 @@ def prepare_episode(
     target_tie_rule_version: int | None = None,
     tank_focus_states: Sequence[TankFocus] | None = None,
     post_death_return_flags: Sequence[bool] | None = None,
+    dead_or_unconscious_flags: Sequence[bool] | None = None,
+    wrong_place_flags: Sequence[bool] | None = None,
+    recording_name: str | None = None,
+    recording_deaths: int | None = None,
 ) -> PreparedEpisode:
     """Featurize an episode sequentially with causal `EventRingAccumulator` and action masks."""
     n = len(frames)
@@ -618,6 +635,15 @@ def prepare_episode(
             f"post_death_return_flags length ({len(post_death_return_flags)}) "
             f"must match frames ({n})"
         )
+    if dead_or_unconscious_flags is not None and len(dead_or_unconscious_flags) != n:
+        raise ValueError(
+            f"dead_or_unconscious_flags length ({len(dead_or_unconscious_flags)}) "
+            f"must match frames ({n})"
+        )
+    if wrong_place_flags is not None and len(wrong_place_flags) != n:
+        raise ValueError(
+            f"wrong_place_flags length ({len(wrong_place_flags)}) must match frames ({n})"
+        )
     resolved_post_death_return = np.asarray(
         (
             post_death_return_flags
@@ -625,6 +651,22 @@ def prepare_episode(
             else compute_post_death_return_flags(frames)
         ),
         dtype=np.bool_,
+    )
+    resolved_dead_or_unconscious = np.asarray(
+        (
+            dead_or_unconscious_flags
+            if dead_or_unconscious_flags is not None
+            else compute_dead_or_unconscious_flags(frames)
+        ),
+        dtype=np.bool_,
+    )
+    resolved_wrong_place = (
+        np.asarray(wrong_place_flags, dtype=np.bool_)
+        if wrong_place_flags is not None
+        else np.zeros(n, dtype=np.bool_)
+    )
+    resolved_recording_deaths = (
+        count_recording_deaths(frames) if recording_deaths is None else int(recording_deaths)
     )
     resolved_focus_states: Sequence[TankFocus] | None = None
     if resolved_tie_rule_version >= 2:
@@ -903,6 +945,10 @@ def prepare_episode(
         target_tank_entity_slot=target_tank_entity_slot,
         target_tank_assist_slot=target_tank_assist_slot,
         post_death_return=resolved_post_death_return,
+        dead_or_unconscious=resolved_dead_or_unconscious,
+        wrong_place=resolved_wrong_place,
+        recording_name=recording_name,
+        recording_deaths=resolved_recording_deaths,
     )
 
 
@@ -991,6 +1037,7 @@ def collate_windows(
     ptr_barrier = np.zeros((bsz, win, TARGET_PTR_DIM), dtype=np.bool_)
     ptr_pos_mask = np.zeros((bsz, win, TARGET_PTR_DIM), dtype=np.bool_)
     ptr_loss_suppressed = np.zeros((bsz, win), dtype=np.bool_)
+    exclude_from_loss = np.zeros((bsz, win), dtype=np.bool_)
 
     for b, (ep_idx, sup_start) in enumerate(window_specs):
         ep = episodes[ep_idx]
@@ -1053,6 +1100,12 @@ def collate_windows(
                     ptr_pos_mask[b, dst_start + k_idx, int(lbl)] = True
         if ep.target_loss_suppressed is not None:
             ptr_loss_suppressed[b, dst_start:dst_end] = ep.target_loss_suppressed[ep_start:ep_end]
+        if ep.post_death_return is not None:
+            exclude_from_loss[b, dst_start:dst_end] |= ep.post_death_return[ep_start:ep_end]
+        if ep.dead_or_unconscious is not None:
+            exclude_from_loss[b, dst_start:dst_end] |= ep.dead_or_unconscious[ep_start:ep_end]
+        if ep.wrong_place is not None:
+            exclude_from_loss[b, dst_start:dst_end] |= ep.wrong_place[ep_start:ep_end]
 
     dev = torch.device(device)
     return BCChunkBatch(
@@ -1083,6 +1136,7 @@ def collate_windows(
         ptr_triggers_barrier=torch.from_numpy(ptr_barrier).to(dev),
         target_positive_mask=torch.from_numpy(ptr_pos_mask).to(dev),
         target_loss_suppressed=torch.from_numpy(ptr_loss_suppressed).to(dev),
+        exclude_from_loss=torch.from_numpy(exclude_from_loss).to(dev),
     )
 
 
@@ -1095,12 +1149,16 @@ def _masked_head_ce(
     *,
     non_noop_weight: float,
     pred_mask: Tensor | None = None,
+    suppress_loss: Tensor | None = None,  # bool[B, T]
 ) -> tuple[Tensor, int, int, int, int, Tensor, Tensor]:
     """Compute masked weighted CE, dropping & counting mask-forbidden labels per head.
 
     When `pred_mask` is provided, greedy predictions and accuracy counts are decoded under
     `pred_mask` (e.g., the model's own target-mutation barrier) while CE loss remains
-    supervised under `mask`.
+    supervised under `mask`. When `suppress_loss` is True (e.g. post-death walk-back,
+    wrong-place, or dead/unconscious ticks), loss and accuracy counts skip those ticks while
+    `valid_mask` still reflects `base_weight > 0` so downstream grading can report with and
+    without left-out ticks.
 
     Returns `(loss_scalar, masked_human_cnt, masked_total_cnt, correct_cnt, valid_cnt, preds,
     valid_mask)`.
@@ -1115,19 +1173,20 @@ def _masked_head_ce(
     forbidden = supervised & (~valid)
     masked_total_cnt = int(forbidden.sum().item())
     masked_human_cnt = int((forbidden & is_human).sum().item())
+    loss_active = valid if suppress_loss is None else (valid & (~suppress_loss))
 
     safe_logits = masked_logits(logits, mask)
     log_probs = F.log_softmax(safe_logits, dim=-1)
     nll = -log_probs.gather(-1, safe_labels.unsqueeze(-1)).squeeze(-1)
 
-    # Zero out forbidden/unsupervised frames BEFORE multiplying so NaN/Inf can never propagate.
-    nll = torch.where(valid, nll, torch.zeros_like(nll))
+    # Zero out forbidden/unsupervised/excluded frames BEFORE multiplying so NaN/Inf never leak.
+    nll = torch.where(loss_active, nll, torch.zeros_like(nll))
     event_mult = torch.where(
         safe_labels > 0,
         torch.full_like(base_weight, float(non_noop_weight)),
         torch.ones_like(base_weight),
     )
-    eff_weight = torch.where(valid, base_weight * event_mult, torch.zeros_like(base_weight))
+    eff_weight = torch.where(loss_active, base_weight * event_mult, torch.zeros_like(base_weight))
     denom = eff_weight.sum()
     if float(denom.item()) > 0.0:
         loss = (nll * eff_weight).sum() / denom
@@ -1137,8 +1196,8 @@ def _masked_head_ce(
 
     eval_logits = safe_logits if pred_mask is None else masked_logits(logits, pred_mask)
     preds = eval_logits.argmax(dim=-1)
-    correct_cnt = int(((preds == safe_labels) & valid).sum().item())
-    valid_cnt = int(valid.sum().item())
+    correct_cnt = int(((preds == safe_labels) & loss_active).sum().item())
+    valid_cnt = int(loss_active.sum().item())
     return loss, masked_human_cnt, masked_total_cnt, correct_cnt, valid_cnt, preds, valid
 
 
@@ -1253,6 +1312,11 @@ def compute_bc_chunk_loss(
         batch.sample_weight[:, burn_in:],
         torch.zeros_like(batch.sample_weight[:, burn_in:]),
     )
+    excl_loss = (
+        batch.exclude_from_loss[:, burn_in:]
+        if batch.exclude_from_loss is not None
+        else torch.zeros_like(sup_valid)
+    )
     is_human = batch.is_human[:, burn_in:]
 
     loco_labels = batch.locomotion_mode[:, burn_in:]
@@ -1270,6 +1334,7 @@ def compute_bc_chunk_loss(
         base_w,
         is_human,
         non_noop_weight=1.0,
+        suppress_loss=excl_loss,
     )
     if (
         cfg.use_tie_set_loss
@@ -1281,7 +1346,7 @@ def compute_bc_chunk_loss(
             ptr_labels,
             batch.target_ptr_mask[:, burn_in:],
             batch.target_positive_mask[:, burn_in:],
-            batch.target_loss_suppressed[:, burn_in:],
+            batch.target_loss_suppressed[:, burn_in:] | excl_loss,
             base_w,
             is_human,
             non_noop_weight=cfg.non_noop_weight,
@@ -1294,6 +1359,7 @@ def compute_bc_chunk_loss(
             base_w,
             is_human,
             non_noop_weight=cfg.non_noop_weight,
+            suppress_loss=excl_loss,
         )
     # Decode combat predictions under the model's own chosen target barrier (leaving AttackOff
     # unmasked), matching live serving and the causal simple baseline.
@@ -1313,6 +1379,7 @@ def compute_bc_chunk_loss(
         is_human,
         non_noop_weight=cfg.non_noop_weight,
         pred_mask=own_atk_mask,
+        suppress_loss=excl_loss,
     )
     ab_loss, mh_ab, mt_ab, c_ab, n_ab, ab_preds, ab_valid = _masked_head_ce(
         out.ability_logits,
@@ -1322,6 +1389,7 @@ def compute_bc_chunk_loss(
         is_human,
         non_noop_weight=cfg.non_noop_weight,
         pred_mask=own_ab_mask,
+        suppress_loss=excl_loss,
     )
     pos_loss, mh_pos, mt_pos, c_pos, n_pos, pos_preds, pos_valid = _masked_head_ce(
         out.posture_logits,
@@ -1330,10 +1398,11 @@ def compute_bc_chunk_loss(
         base_w,
         is_human,
         non_noop_weight=cfg.non_noop_weight,
+        suppress_loss=excl_loss,
     )
 
-    # Continuous Steer Huber loss ONLY where mode == Steer (1) & steer_active & weight > 0
-    steer_mask = (base_w > 0.0) & (loco_labels == 1) & steer_act
+    # Continuous Steer Huber loss ONLY where mode == Steer (1) & steer_active & weight > 0 & kept
+    steer_mask = (base_w > 0.0) & (~excl_loss) & (loco_labels == 1) & steer_act
     steer_pred_f = out.steer_mean.float()
     steer_err = F.huber_loss(
         steer_pred_f, steer_targets.float(), reduction="none", delta=cfg.huber_delta
@@ -1449,7 +1518,7 @@ def compute_bc_chunk_loss(
 
     stats: dict[str, Any] = {
         "loss": float(total_loss.detach().item()),
-        "supervised_steps": int((base_w > 0.0).sum().item()),
+        "supervised_steps": int(((base_w > 0.0) & (~excl_loss)).sum().item()),
         "correct": {
             "locomotion_mode": c_mode,
             "target_ptr": c_ptr,
@@ -2181,6 +2250,32 @@ def _tank_targets_by_frame(
     return targets
 
 
+def _recording_run_label(path: Path) -> str:
+    """Return a short run label (e.g. 'T1108' for '.../T1108/out/run.eqtraj')."""
+    if path.name == "run.eqtraj":
+        if path.parent.name == "out" and path.parent.parent.name:
+            return path.parent.parent.name
+        if path.parent.name:
+            return path.parent.name
+    return path.stem or path.name
+
+
+@dataclass(slots=True)
+class _LoadedSegmentEntry:
+    seg: EpisodeSegment
+    is_group: bool
+    split_unit: tuple[Any, ...]
+    obs_rev: int | None
+    tank_spawn_ids: tuple[int | None, ...] | None
+    tie_ver: int | None
+    focus_snaps: tuple[TankFocus, ...] | None
+    post_death: tuple[bool, ...]
+    dead_or_unconscious: tuple[bool, ...]
+    wrong_place: tuple[bool, ...]
+    recording_name: str
+    recording_deaths: int
+
+
 def load_episodes_from_paths(
     paths: Sequence[Path | str],
     cfg: BCTrainConfig,
@@ -2211,24 +2306,18 @@ def load_episodes_from_paths(
             )
         select_by_file, test_by_file = resolve_split_manifest_recordings(manifest, resolved)
 
-    all_entries: list[
-        tuple[
-            EpisodeSegment,
-            bool,
-            tuple[Any, ...],
-            int | None,
-            tuple[int | None, ...] | None,
-            int | None,
-            tuple[TankFocus, ...] | None,
-            tuple[bool, ...],
-        ]
-    ] = []
+    all_entries: list[_LoadedSegmentEntry] = []
     seen_episode_keys: set[EpisodeKey] = set()
     disallowed_human_sessions: set[SessionKey] = set()
     seen_file_revisions: set[int] = set()
     group_file_revisions: set[int] = set()
+    seen_run_labels: dict[str, int] = {}
 
     for file_idx, file_path in enumerate(resolved):
+        base_label = _recording_run_label(file_path)
+        label_count = seen_run_labels.get(base_label, 0) + 1
+        seen_run_labels[base_label] = label_count
+        file_label = base_label if label_count == 1 else f"{base_label}#{label_count}"
         # Reject debug_text_included headers before decompressing or loading frames.
         with file_path.open("rb") as stream:
             header = read_eqtraj_header(stream)
@@ -2357,6 +2446,13 @@ def load_episodes_from_paths(
             build_tank_focus_snapshots(res.frames, gap_offsets) if resolved_tie_ver >= 2 else []
         )
         post_death_flags = compute_post_death_return_flags(res.frames, gap_offsets)
+        dead_unconscious_flags = compute_dead_or_unconscious_flags(res.frames)
+        wrong_place_flags = (
+            compute_wrong_place_flags(res.frames, gap_offsets)
+            if file_is_group
+            else [False] * len(res.frames)
+        )
+        file_deaths = count_recording_deaths(res.frames)
 
         def _seg_tank_targets(
             seg: EpisodeSegment,
@@ -2374,11 +2470,39 @@ def load_episodes_from_paths(
                 return None
             return tuple(t_focus[i] for i in seg.frame_indices)
 
-        def _seg_post_death(
+        def _seg_flags(
             seg: EpisodeSegment,
-            p_flags: list[bool] = post_death_flags,
+            flags: list[bool],
         ) -> tuple[bool, ...]:
-            return tuple(p_flags[i] for i in seg.frame_indices)
+            return tuple(flags[i] for i in seg.frame_indices)
+
+        def _entry(
+            seg: EpisodeSegment,
+            is_grp: bool,
+            unit: tuple[Any, ...],
+            *,
+            obs_rev: int | None = file_obs_rev,
+            tie_ver: int | None = file_tie_ver,
+            pd_flags: list[bool] = post_death_flags,
+            du_flags: list[bool] = dead_unconscious_flags,
+            wp_flags: list[bool] = wrong_place_flags,
+            r_name: str = file_label,
+            r_deaths: int = file_deaths,
+        ) -> _LoadedSegmentEntry:
+            return _LoadedSegmentEntry(
+                seg=seg,
+                is_group=is_grp,
+                split_unit=unit,
+                obs_rev=obs_rev,
+                tank_spawn_ids=_seg_tank_targets(seg),
+                tie_ver=tie_ver,
+                focus_snaps=_seg_tank_focus(seg),
+                post_death=_seg_flags(seg, pd_flags),
+                dead_or_unconscious=_seg_flags(seg, du_flags),
+                wrong_place=_seg_flags(seg, wp_flags),
+                recording_name=r_name,
+                recording_deaths=r_deaths,
+            )
 
         if manifest is not None:
             tr_segs, sel_segs, tst_segs = partition_segments_by_split_stretches(
@@ -2390,62 +2514,20 @@ def load_episodes_from_paths(
             )
             for role, role_segs in (("train", tr_segs), ("select", sel_segs), ("test", tst_segs)):
                 for seg in role_segs:
-                    all_entries.append(
-                        (
-                            seg,
-                            file_is_group,
-                            ("fixed_split", role, file_idx),
-                            file_obs_rev,
-                            _seg_tank_targets(seg),
-                            file_tie_ver,
-                            _seg_tank_focus(seg),
-                            _seg_post_death(seg),
-                        )
-                    )
+                    all_entries.append(_entry(seg, file_is_group, ("fixed_split", role, file_idx)))
         elif file_is_group and cfg.group_split_mode == "stretch":
             stretch_ms = max(1, int(round(cfg.group_stretch_sec * 1000.0)))
             for sub_seg, bucket in split_segments_by_time_stretch(
                 applied.segments, stretch_ms=stretch_ms
             ):
-                all_entries.append(
-                    (
-                        sub_seg,
-                        True,
-                        ("group_stretch", file_idx, bucket),
-                        file_obs_rev,
-                        _seg_tank_targets(sub_seg),
-                        file_tie_ver,
-                        _seg_tank_focus(sub_seg),
-                        _seg_post_death(sub_seg),
-                    )
-                )
+                all_entries.append(_entry(sub_seg, True, ("group_stretch", file_idx, bucket)))
         elif file_is_group and cfg.group_split_mode == "file":
             for seg in applied.segments:
-                all_entries.append(
-                    (
-                        seg,
-                        True,
-                        ("group_file", file_idx),
-                        file_obs_rev,
-                        _seg_tank_targets(seg),
-                        file_tie_ver,
-                        _seg_tank_focus(seg),
-                        _seg_post_death(seg),
-                    )
-                )
+                all_entries.append(_entry(seg, True, ("group_file", file_idx)))
         else:
             for seg in applied.segments:
                 all_entries.append(
-                    (
-                        seg,
-                        file_is_group,
-                        ("episode", seg.key[0], seg.key[1], seg.key[2]),
-                        file_obs_rev,
-                        _seg_tank_targets(seg),
-                        file_tie_ver,
-                        _seg_tank_focus(seg),
-                        _seg_post_death(seg),
-                    )
+                    _entry(seg, file_is_group, ("episode", seg.key[0], seg.key[1], seg.key[2]))
                 )
 
     # Mixing revision 4 and revision 5 in one training dataset is allowed because the v1 wire
@@ -2462,18 +2544,10 @@ def load_episodes_from_paths(
             sorted(group_file_revisions),
         )
 
-    all_entries.sort(key=lambda item: (item[0].key, item[0].segment_index))
+    all_entries.sort(key=lambda item: (item.seg.key, item.seg.segment_index))
     prepared: list[PreparedEpisode] = []
-    for (
-        seg,
-        is_group,
-        split_unit,
-        obs_rev,
-        tank_spawn_ids,
-        tie_ver,
-        focus_snaps,
-        seg_post_death,
-    ) in all_entries:
+    for entry in all_entries:
+        seg = entry.seg
         skey = (seg.key[0], seg.key[1])
         allow_human = skey not in disallowed_human_sessions
         # Omit episodes made exclusively of excluded pre-arm/headless Human frames so they
@@ -2493,13 +2567,17 @@ def load_episodes_from_paths(
                 cut_by_exclusion=seg.cut_by_exclusion,
                 cut_by_gap=seg.cut_by_gap,
                 started_after_cut=seg.started_after_cut,
-                is_group=is_group,
-                split_unit=split_unit,
-                observation_revision=obs_rev,
-                tank_target_spawn_ids=tank_spawn_ids,
-                target_tie_rule_version=tie_ver,
-                tank_focus_states=focus_snaps,
-                post_death_return_flags=seg_post_death,
+                is_group=entry.is_group,
+                split_unit=entry.split_unit,
+                observation_revision=entry.obs_rev,
+                tank_target_spawn_ids=entry.tank_spawn_ids,
+                target_tie_rule_version=entry.tie_ver,
+                tank_focus_states=entry.focus_snaps,
+                post_death_return_flags=entry.post_death,
+                dead_or_unconscious_flags=entry.dead_or_unconscious,
+                wrong_place_flags=entry.wrong_place,
+                recording_name=entry.recording_name,
+                recording_deaths=entry.recording_deaths,
             )
         )
     return prepared

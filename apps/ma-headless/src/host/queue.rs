@@ -19,6 +19,7 @@ pub(super) const READY: Ready = Ready {
 };
 
 pub(super) struct Queue {
+    pub(super) decision: std::cell::Cell<Option<crate::run::timing::Dispatch>>,
     pub(super) group_managed: bool,
     tx: SyncSender<ClientCommand>,
     wake: Wake,
@@ -64,6 +65,7 @@ impl Queue {
     pub(super) fn new(tx: SyncSender<ClientCommand>, wake: Wake) -> Self {
         Self {
             group_managed: false,
+            decision: std::cell::Cell::default(),
             tx,
             wake,
             stamp: None,
@@ -83,7 +85,12 @@ impl Queue {
     }
 
     fn enqueue(&self, command: ClientCommand) -> Result<(), Refusal> {
-        self.tx.try_send(command).map_err(|err| match err {
+        let result = self.tx.try_send(command);
+        if let Some(mut dispatch) = self.decision.get() {
+            dispatch.attempt(result.is_ok(), Instant::now);
+            self.decision.set(Some(dispatch));
+        }
+        result.map_err(|err| match err {
             TrySendError::Full(_) => Refusal::Busy,
             TrySendError::Disconnected(_) => Refusal::Ended,
         })?;
