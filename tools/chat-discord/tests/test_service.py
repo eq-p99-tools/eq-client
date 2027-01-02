@@ -15,7 +15,7 @@ from eq_chat_discord.service import (
     RateLimitError,
     SceneError,
 )
-from tests.helpers import OPTIONS, FakeHost, make_service
+from tests.helpers import FIXED_TS, OPTIONS, FakeHost, make_service
 
 
 def test_wrong_server_channel_and_dm_are_refused_without_calling_host() -> None:
@@ -225,10 +225,10 @@ def test_two_threads_do_not_mix_scenes_or_lines() -> None:
     assert host.scene_for(1)["scenario"] == "a quiet camp in the woods"
     assert host.scene_for(1)["channel"] == "say"
     assert host.lines_for(0) == [
-        {"who": "Aedan", "kind": "player", "channel": "group", "text": "alpha only"}
+        {"who": "Aedan", "kind": "player", "channel": "group", "text": "alpha only", "ts": FIXED_TS}
     ]
     assert host.lines_for(1) == [
-        {"who": "Bryn", "kind": "player", "channel": "say", "text": "beta only"}
+        {"who": "Bryn", "kind": "player", "channel": "say", "text": "beta only", "ts": FIXED_TS}
     ]
     assert [line["text"] for line in host.lines_for(2)] == [
         "alpha only",
@@ -262,7 +262,7 @@ def test_only_last_fifteen_lines_are_sent() -> None:
         f"line {number}" for number in range(6, 21)
     ]
     assert all(
-        set(line) == {"who", "kind", "channel", "text"} for line in host.lines_for(19)
+        set(line) == {"who", "kind", "channel", "text", "ts"} for line in host.lines_for(19)
     )
 
 
@@ -276,7 +276,7 @@ def test_one_answer_at_a_time() -> None:
         async def reply(
             self,
             scene: dict[str, object],
-            lines: list[dict[str, str]],
+            lines: list[dict[str, object]],
         ) -> ModelAnswer:
             self.active += 1
             self.max_active = max(self.max_active, self.active)
@@ -383,8 +383,15 @@ def test_scene_commands_settings_events_and_reset() -> None:
             "kind": "event",
             "channel": "ooc",
             "text": "two goblins come down the stairs",
+            "ts": FIXED_TS,
         },
-        {"who": "Aedan", "kind": "player", "channel": "ooc", "text": "look out"},
+        {
+            "who": "Aedan",
+            "kind": "player",
+            "channel": "ooc",
+            "text": "look out",
+            "ts": FIXED_TS,
+        },
     ]
 
     service.reset_scene(100)
@@ -453,24 +460,28 @@ def test_line_kind_does_not_depend_on_who_or_character_name() -> None:
         "kind": "event",
         "channel": "group",
         "text": "two goblins enter",
+        "ts": FIXED_TS,
     }
     assert lines[1] == {
         "who": "Event",
         "kind": "player",
         "channel": "group",
         "text": "hello",
+        "ts": FIXED_TS,
     }
     assert lines[2] == {
         "who": OPTIONS.characters[0].name,
         "kind": "agent",
         "channel": "group",
         "text": "agent line",
+        "ts": FIXED_TS,
     }
     assert lines[3] == {
         "who": OPTIONS.characters[0].name,
         "kind": "player",
         "channel": "group",
         "text": "again",
+        "ts": FIXED_TS,
     }
 
 
@@ -511,6 +522,7 @@ def test_model_lines_are_cut_at_500_and_answers_at_1900() -> None:
         "kind": "agent",
         "channel": "group",
         "text": "b" * 500,
+        "ts": FIXED_TS,
     }
     assert second_request_lines[2]["text"] == "next"
 
@@ -524,7 +536,7 @@ def test_reset_while_model_is_thinking_drops_old_answer() -> None:
             async def reply(
                 self,
                 scene: dict[str, object],
-                lines: list[dict[str, str]],
+                lines: list[dict[str, object]],
             ) -> ModelAnswer:
                 started.set()
                 await release.wait()
@@ -572,7 +584,7 @@ def test_character_and_channel_snapshot_while_model_is_thinking() -> None:
             async def reply(
                 self,
                 scene: dict[str, object],
-                lines: list[dict[str, str]],
+                lines: list[dict[str, object]],
             ) -> ModelAnswer:
                 started.set()
                 await release.wait()
@@ -617,18 +629,21 @@ def test_character_and_channel_snapshot_while_model_is_thinking() -> None:
             "kind": "player",
             "channel": "group",
             "text": "hello",
+            "ts": FIXED_TS,
         }
         assert lines[1] == {
             "who": old_character.name,
             "kind": "agent",
             "channel": "group",
             "text": "old answer",
+            "ts": FIXED_TS,
         }
         assert lines[2] == {
             "who": "Bryn",
             "kind": "player",
             "channel": "say",
             "text": "after change",
+            "ts": FIXED_TS,
         }
 
     asyncio.run(run())

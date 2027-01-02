@@ -86,9 +86,15 @@ def test_post_reply_contract_and_mentions_in_answer() -> None:
         "scenario": OPTIONS.scenarios[0],
         "channel": "group",
     }
-    assert body["lines"] == [
-        {"who": "Aedan", "kind": "player", "channel": "group", "text": "hello there"}
-    ]
+    lines = body["lines"]
+    assert isinstance(lines, list)
+    assert len(lines) == 1
+    line = lines[0]
+    assert isinstance(line, dict)
+    ts = line.pop("ts")
+    assert isinstance(ts, int | float)
+    assert ts > 0
+    assert line == {"who": "Aedan", "kind": "player", "channel": "group", "text": "hello there"}
 
 
 def test_json_silence_answer() -> None:

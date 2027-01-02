@@ -71,6 +71,7 @@ class ChatService:
         allowed_channel_ids: Iterable[int],
         per_user_per_minute: int = 5,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self.options = options
         self.host = host
@@ -78,6 +79,7 @@ class ChatService:
         self.allowed_channel_ids = frozenset(allowed_channel_ids)
         self._limiter = PerUserRateLimiter(per_user_per_minute)
         self._clock = clock
+        self._wall_clock = wall_clock
         self._scenes: dict[int, Scene] = {}
         self._answer_lock = asyncio.Lock()
 
@@ -166,7 +168,15 @@ class ChatService:
             raise SceneError("The event text cannot be empty.")
         if len(cleaned) > MAX_EVENT_LENGTH:
             raise SceneError(f"The event text can be at most {MAX_EVENT_LENGTH} characters.")
-        scene.append(SceneLine(who="Event", kind="event", channel=scene.channel, text=cleaned))
+        scene.append(
+            SceneLine(
+                who="Event",
+                kind="event",
+                channel=scene.channel,
+                text=cleaned,
+                ts=self._wall_clock(),
+            )
+        )
         return cleaned
 
     def show_scene(self, thread_id: int) -> str:
@@ -216,12 +226,20 @@ class ChatService:
         async with self._answer_lock:
             character_name = scene.character.name
             channel = scene.channel
-            scene.append(SceneLine(who=author_name, kind="player", channel=channel, text=cleaned))
+            scene.append(
+                SceneLine(
+                    who=author_name,
+                    kind="player",
+                    channel=channel,
+                    text=cleaned,
+                    ts=self._wall_clock(),
+                )
+            )
             payload = scene.scene_payload()
-            lines: list[dict[str, str]] = []
+            lines: list[dict[str, object]] = []
             for line in scene.recent_lines():
                 item = line.to_dict()
-                item["text"] = item["text"][:MAX_MODEL_LINE_LENGTH]
+                item["text"] = line.text[:MAX_MODEL_LINE_LENGTH]
                 lines.append(item)
             try:
                 answer: ModelAnswer = await self.host.reply(payload, lines)
@@ -242,6 +260,7 @@ class ChatService:
                     kind="agent",
                     channel=channel,
                     text=reply_text,
+                    ts=self._wall_clock(),
                 )
             )
             return MessageOutcome("reply", reply_text)

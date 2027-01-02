@@ -33,7 +33,7 @@ class ModelHost(Protocol):
     async def reply(
         self,
         scene: dict[str, object],
-        lines: list[dict[str, str]],
+        lines: list[dict[str, object]],
     ) -> ModelAnswer: ...
 
 
@@ -46,7 +46,7 @@ class HttpModelClient:
         self.timeout = timeout
         self._opener = build_opener(ProxyHandler({}))
 
-    async def reply(self, scene: dict[str, object], lines: list[dict[str, str]]) -> ModelAnswer:
+    async def reply(self, scene: dict[str, object], lines: list[dict[str, object]]) -> ModelAnswer:
         payload = {"scene": scene, "lines": lines}
         return await asyncio.to_thread(self._post, payload)
 

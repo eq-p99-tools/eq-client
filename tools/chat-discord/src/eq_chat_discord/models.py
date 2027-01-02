@@ -57,13 +57,15 @@ class SceneLine:
     kind: LineKind
     channel: str
     text: str
+    ts: float
 
-    def to_dict(self) -> dict[str, str]:
+    def to_dict(self) -> dict[str, object]:
         return {
             "who": self.who,
             "kind": self.kind,
             "channel": self.channel,
             "text": self.text,
+            "ts": self.ts,
         }
 
 

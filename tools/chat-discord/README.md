@@ -34,20 +34,23 @@ Request body:
       "who": "Aedan",
       "kind": "player",
       "channel": "group",
-      "text": "anyone know the spawn?"
+      "text": "anyone know the spawn?",
+      "ts": 1735776000.0
     }
   ]
 }
 ```
 
 - `lines` is oldest first and holds **at most 15** lines. Every line has exactly
-  `who`, `kind`, `channel` and `text`.
+  `who`, `kind`, `channel`, `text` and `ts`.
 - `kind` says who made the line, independent of the display name: `player` for a
   person's Discord message, `agent` for a model reply (`who` is the character
   name), and `event` for an `/event` line (`who` is `"Event"`). A player can be
   named `Event` or the same as the character without changing the kind.
 - `channel` in both the scene and the lines is one of `group`, `guild`, `say`,
   `ooc`, `tell`.
+- `ts` is Unix epoch seconds (float) when the line was added, so the model host
+  can apply its context cutoff.
 - Each line's `text` sent to the model is cut at **500** characters.
 - The answer is either `{"text": "…"}` or `{"silence": true}`. Answer text is cut
   at **1,900** characters before the bot sends and remembers it.
