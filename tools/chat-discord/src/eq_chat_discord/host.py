@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import urlparse
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 class HostUnavailable(RuntimeError):
@@ -37,6 +37,13 @@ class ModelHost(Protocol):
     ) -> ModelAnswer: ...
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    """Stay on the loopback address. A redirect counts as the host being off."""
+
+    def redirect_request(self, *args: object, **kwargs: object) -> None:
+        return None
+
+
 class HttpModelClient:
     def __init__(self, base_url: str, timeout: float = 30.0) -> None:
         parsed = urlparse(base_url)
@@ -44,7 +51,7 @@ class HttpModelClient:
             raise ValueError("model host must be http://127.0.0.1:<port>")
         self.url = base_url.rstrip("/") + "/reply"
         self.timeout = timeout
-        self._opener = build_opener(ProxyHandler({}))
+        self._opener = build_opener(ProxyHandler({}), _NoRedirect())
 
     async def reply(self, scene: dict[str, object], lines: list[dict[str, object]]) -> ModelAnswer:
         payload = {"scene": scene, "lines": lines}

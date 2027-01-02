@@ -51,6 +51,7 @@ Request body:
   `ooc`, `tell`.
 - `ts` is Unix epoch seconds (float) when the line was added, so the model host
   can apply its context cutoff.
+- Each line's `text` holds no line breaks. A message of several lines becomes one.
 - Each line's `text` sent to the model is cut at **500** characters.
 - The answer is either `{"text": "…"}` or `{"silence": true}`. Answer text is cut
   at **1,900** characters before the bot sends and remembers it.

@@ -65,7 +65,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.guild_id,
         sorted(config.allowed_channel_ids),
     )
-    bot.run(token)
+    bot.run(token, log_handler=None)
     return 0
 
 

@@ -130,6 +130,9 @@ def build_bot(config: Config, service: ChatService) -> commands.Bot:
     async def on_message(message: discord.Message) -> None:
         if message.author.bot or message.guild is None:
             return
+        # Discord also reports a renamed thread or a pin as a message.
+        if message.type not in (discord.MessageType.default, discord.MessageType.reply):
+            return
         channel = message.channel
         if not isinstance(channel, discord.Thread):
             return

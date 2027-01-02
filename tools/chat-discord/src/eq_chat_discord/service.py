@@ -61,6 +61,11 @@ class PerUserRateLimiter:
         return True
 
 
+def one_line(text: str) -> str:
+    """Join a multi-line message, so that nobody can write another speaker's line."""
+    return " ".join(text.split())
+
+
 class ChatService:
     def __init__(
         self,
@@ -146,7 +151,7 @@ class ChatService:
             return preset
         if text is None:
             raise SceneError("Choose a listed scenario or type your own text.")
-        cleaned = text.strip()
+        cleaned = one_line(text)
         if not cleaned:
             raise SceneError("The scenario text cannot be empty.")
         if len(cleaned) > MAX_SCENARIO_LENGTH:
@@ -163,7 +168,7 @@ class ChatService:
 
     def add_event(self, thread_id: int, text: str) -> str:
         scene = self._require_scene(thread_id)
-        cleaned = text.strip()
+        cleaned = one_line(text)
         if not cleaned:
             raise SceneError("The event text cannot be empty.")
         if len(cleaned) > MAX_EVENT_LENGTH:
@@ -217,7 +222,7 @@ class ChatService:
         scene = self._scenes.get(thread_id)
         if scene is None:
             return MessageOutcome("ignored")
-        cleaned = text.strip()
+        cleaned = one_line(text)
         if not cleaned:
             return MessageOutcome("ignored")
         if not self.take_rate_limit(author_id):
