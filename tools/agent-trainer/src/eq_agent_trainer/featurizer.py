@@ -45,9 +45,16 @@ from eq_agent_trainer.contract import (
 
 # EQ heading full turn = 512.0 units (crates/eq-client-axes/src/lib.rs).
 EQ_FULL_TURN: float = 512.0
+FEATURIZER_VERSION: int = 2
 NUM_CLASSES: int = 16
 NUM_EVENT_SIGNALS: int = 8
 EVENT_TAUS_SEC: tuple[float, float] = (1.0, 5.0)
+RECENCY_CAP_SEC: float = 10.0
+RECENCY_CAP_MS: int = 10_000
+HELPER_SWING_WINDOW_MS: int = 5_000
+NPC_HIT_GROUP_WINDOW_MS: int = 2_000
+# Reset causal combat recency memory on large stream time jumps when no explicit gap flag exists.
+MEMORY_TIME_GAP_MS: int = 2_000
 
 SELF_DIM: int = (
     7  # vitals & status
@@ -61,7 +68,13 @@ SELF_DIM: int = (
     + 5  # navmesh_ready, reachable (+known), los (+known)
     + 8  # clearance_rays[8]
     + NUM_EVENT_SIGNALS * len(EVENT_TAUS_SEC)  # 16
-)  # 114
+    + 1  # self_level / 60
+    + 3  # npc_hit_group: seen, age/10s, within_2s
+    + 2  # target_held: seen, age/10s
+    + 1  # target_pending
+    + 2  # target_confirmed: seen, age/10s
+    + 2  # goal_changed: seen, age/10s
+)  # 125
 
 ENTITY_DIM: int = (
     len(ACTOR_KINDS)  # 4
@@ -75,7 +88,11 @@ ENTITY_DIM: int = (
     + len(CON_COLOR_SLOTS)  # 8
     + len(POSTURE_KINDS)  # 5
     + 3  # is_hitting_me, hitting_group_member_flag, victim_group_member_hp_pct/100
-)  # 46
+    + 1  # actor_outward_vel (actor.vel_xy · u / vel_scale)
+    + 3  # helper_swung: seen, age/10s, within_5s
+    + 2  # assist_member_swung: seen, age/10s
+    + 2  # hit_me_recency: seen, age/10s
+)  # 54
 
 GROUP_DIM: int = 9  # in_zone, is_leader, hp, hp_known, dist, sin, cos, being_hit, is_goal_assist
 
@@ -122,8 +139,9 @@ _CON_COLOR_INDEX: dict[str, int] = {k: i for i, k in enumerate(CON_COLOR_SLOTS)}
 
 @dataclass(frozen=True, slots=True)
 class FeaturizerConfig:
-    """Serializable metadata written to `featurizer_config.json` alongside checkpoints."""
+    """Serializable metadata written to `featurizer_config.json` and checkpoints."""
 
+    featurizer_version: int = FEATURIZER_VERSION
     obs_schema_version: int = OBS_SCHEMA_VERSION
     self_dim: int = SELF_DIM
     entity_dim: int = ENTITY_DIM
@@ -143,6 +161,7 @@ class FeaturizerConfig:
     melee_reach_scale: float = 30.0
     ray_scale: float = 50.0
     cooldown_scale_ms: float = 10000.0
+    recency_cap_sec: float = RECENCY_CAP_SEC
     dmg_log_scale: float = 2.0
     allow_steer: bool = True
     # Blank `self_state.stuck` in `self_vec[6]` for both rev-3 solo and rev-4 recordings so
@@ -162,14 +181,26 @@ class FeaturizerConfig:
     def from_dict(cls, data: dict[str, Any]) -> FeaturizerConfig:
         if not isinstance(data, dict):
             raise ValueError(f"Expected dict for FeaturizerConfig, got {type(data).__name__}")
+        ver = data.get("featurizer_version")
+        if ver != FEATURIZER_VERSION:
+            raise ValueError(
+                f"Unsupported featurizer_version={ver!r}; expected {FEATURIZER_VERSION} "
+                f"(self_dim={SELF_DIM}, entity_dim={ENTITY_DIM}, group_dim={GROUP_DIM}). "
+                "Old checkpoints must be retrained with the current input format."
+            )
         kwargs = dict(data)
-        # A config saved before `mask_stuck` belongs to a model that learned with `stuck`.
-        kwargs.setdefault("mask_stuck", False)
         if "ability_slots" in kwargs:
             kwargs["ability_slots"] = tuple(kwargs["ability_slots"])
         if "con_color_slots" in kwargs:
             kwargs["con_color_slots"] = tuple(kwargs["con_color_slots"])
-        return cls(**kwargs)
+        cfg = cls(**kwargs)
+        if cfg.self_dim != SELF_DIM or cfg.entity_dim != ENTITY_DIM or cfg.group_dim != GROUP_DIM:
+            raise ValueError(
+                f"Incompatible featurizer dimensions (self={cfg.self_dim}, "
+                f"entity={cfg.entity_dim}, group={cfg.group_dim}); "
+                f"expected ({SELF_DIM}, {ENTITY_DIM}, {GROUP_DIM})."
+            )
+        return cfg
 
     @classmethod
     def load_json(cls, path: Path | str) -> FeaturizerConfig:
@@ -218,31 +249,212 @@ def world_xy_to_egocentric(
     return (local_fwd, local_right, sin_b, cos_b)
 
 
-class EventRingAccumulator:
-    """Tracks 1.0 s and 5.0 s decaying counters over `events` and `action_outcomes`."""
+def should_reset_combat_memory(
+    prev_obs: AgentObservation | None,
+    cur_obs: AgentObservation,
+    *,
+    same_session: bool = True,
+    episode_reset: bool = False,
+    recurrent_reset: bool = False,
+    follows_gap: bool = False,
+) -> bool:
+    """Return True iff causal combat recency memory must reset to `"never"`.
 
-    __slots__ = ("_config", "_counts", "_last_tick_ms")
+    A character keeps remembering who hit whom across a goal change (`episode_reset`) or
+    an exclusion cut piece. Memory resets ONLY on:
+    - start of stream or session change (`prev_obs is None` or `not same_session`),
+    - a recording/stream gap (`follows_gap`, `recurrent_reset and not episode_reset`,
+      non-monotonic `tick_ms`, or a jump exceeding `MEMORY_TIME_GAP_MS`),
+    - zoning (`admission_id` or `zone` changed, or `ZoneChanged` event),
+    - character death (`Dead` posture or `SelfDied`/`SelfRespawned` event).
+    """
+    if prev_obs is None or not same_session or follows_gap:
+        return True
+    if recurrent_reset and not episode_reset:
+        return True
+    if cur_obs.tick_ms < prev_obs.tick_ms:
+        return True
+    if (cur_obs.tick_ms - prev_obs.tick_ms) > MEMORY_TIME_GAP_MS:
+        return True
+    if cur_obs.admission_id != prev_obs.admission_id or cur_obs.zone != prev_obs.zone:
+        return True
+    if prev_obs.self_state.posture == "Dead" or cur_obs.self_state.posture == "Dead":
+        return True
+    if any(ev.kind in ("ZoneChanged", "SelfDied", "SelfRespawned") for ev in cur_obs.events):
+        return True
+    return any(ev.kind in ("ZoneChanged", "SelfDied", "SelfRespawned") for ev in prev_obs.events)
+
+
+def _cap_age_ratio(now_ms: int, at_ms: int, cap_sec: float) -> float:
+    dt_s = max(0.0, (now_ms - at_ms) / 1000.0)
+    if cap_sec <= 0.0:
+        return 0.0
+    return min(dt_s, cap_sec) / cap_sec
+
+
+class EventRingAccumulator:
+    """Causal per-agent rolling EventRing counters and combat recency memory.
+
+    Tracks strictly client-observable facts from `obs`, `obs.events`, and `obs.action_outcomes`:
+    - 1.0 s / 5.0 s decaying event & outcome counters (16 floats).
+    - Latest melee swing by each living group member onto a living NPC (`focus.rs` `swings` and
+      `heuristic.rs` `member_opponent`), capped at `RECENCY_CAP_SEC` (10 s) with `"never"`
+      encoded distinctly as `(seen=0.0, age=0.0)`.
+    - Latest non-damage-shield `damage > 0` hit by a living NPC onto a living group member
+      (`focus.rs` `attacks`).
+    - Latest `is_hitting_me` sighting per living actor (`steering.rs` `RearGuard`).
+    - Own target-hold duration, generic `Target` outcome pending/confirmation recency, and
+      seconds since `obs.goal` last changed.
+    """
+
+    __slots__ = (
+        "_assist_member_swung_ms",
+        "_config",
+        "_counts",
+        "_current_target_key",
+        "_current_target_since_ms",
+        "_goal_changed_ms",
+        "_helper_swings",
+        "_hit_me_last_ms",
+        "_last_admission_id",
+        "_last_goal",
+        "_last_obs_dead",
+        "_last_target_confirmed_ms",
+        "_last_tick_ms",
+        "_last_zone",
+        "_npc_group_attacks",
+        "_target_pending_ticks",
+    )
 
     def __init__(self, config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG) -> None:
         self._config = config
         self._counts = np.zeros((len(EVENT_TAUS_SEC), NUM_EVENT_SIGNALS), dtype=np.float64)
         self._last_tick_ms: int | None = None
+        self._last_admission_id: int | None = None
+        self._last_zone: str | None = None
+        self._last_obs_dead: bool = False
+        self._last_goal: Any = None
+        self._goal_changed_ms: int | None = None
+        # helper_key -> (npc_key, tick_ms), matching focus.rs::TankFocus::swings
+        self._helper_swings: dict[tuple[int, int], tuple[tuple[int, int], int]] = {}
+        # npc_key -> tick_ms of latest non-DS damage>0 hit on a living group member
+        self._npc_group_attacks: dict[tuple[int, int], int] = {}
+        # actor_key -> tick_ms when actor.is_hitting_me was last true
+        self._hit_me_last_ms: dict[tuple[int, int], int] = {}
+        self._current_target_key: tuple[int, int] | None = None
+        self._current_target_since_ms: int | None = None
+        self._target_pending_ticks: set[int] = set()
+        self._last_target_confirmed_ms: int | None = None
+        self._assist_member_swung_ms: dict[tuple[int, int], int] = {}
 
     def reset(self) -> None:
-        """Zero all decaying counters (called on episode/recurrent reset)."""
+        """Reset all decaying counters and combat recency memory to `"never"`."""
         self._counts.fill(0.0)
         self._last_tick_ms = None
+        self._last_admission_id = None
+        self._last_zone = None
+        self._last_obs_dead = False
+        self._last_goal = None
+        self._goal_changed_ms = None
+        self._helper_swings.clear()
+        self._npc_group_attacks.clear()
+        self._hit_me_last_ms.clear()
+        self._current_target_key = None
+        self._current_target_since_ms = None
+        self._target_pending_ticks.clear()
+        self._last_target_confirmed_ms = None
+        self._assist_member_swung_ms.clear()
 
     def update(self, obs: AgentObservation, *, reset: bool = False) -> np.ndarray:
-        """Advance decay to `obs.tick_ms`, ingest events/outcomes, and return `float32[16]`."""
-        if reset or self._last_tick_ms is None or obs.tick_ms < self._last_tick_ms:
+        """Advance decay and causal combat memory to `obs.tick_ms`, returning `float32[16]`."""
+        self_dead = obs.self_state.posture == "Dead" or any(
+            ev.kind in ("SelfDied", "SelfRespawned") for ev in obs.events
+        )
+        zone_reset = (
+            (self._last_admission_id is not None and obs.admission_id != self._last_admission_id)
+            or (self._last_zone is not None and obs.zone != self._last_zone)
+            or any(ev.kind == "ZoneChanged" for ev in obs.events)
+        )
+        time_reset = (
+            self._last_tick_ms is None
+            or obs.tick_ms < self._last_tick_ms
+            or (obs.tick_ms - self._last_tick_ms) > MEMORY_TIME_GAP_MS
+        )
+        if reset or time_reset or zone_reset or self._last_obs_dead or self_dead:
             self.reset()
         else:
+            assert self._last_tick_ms is not None
             dt_s = max(0.0, (obs.tick_ms - self._last_tick_ms) / 1000.0)
             if dt_s > 0.0:
                 for i, tau in enumerate(EVENT_TAUS_SEC):
                     self._counts[i] *= math.exp(-dt_s / tau)
-        self._last_tick_ms = obs.tick_ms
+
+        now = int(obs.tick_ms)
+        self._last_tick_ms = now
+        self._last_admission_id = int(obs.admission_id)
+        self._last_zone = str(obs.zone)
+        self._last_obs_dead = self_dead
+
+        # Track seconds since goal changed (starts as "never" after reset/start/gap/zone/death).
+        if self._last_goal is None:
+            self._last_goal = obs.goal
+        elif obs.goal != self._last_goal:
+            self._last_goal = obs.goal
+            self._goal_changed_ms = now
+
+        # Build living actor & living group member maps from this observation (matching focus.rs).
+        living_actors_by_key: dict[tuple[int, int], ActorObs] = {}
+        living_npcs_by_id: dict[int, tuple[int, int]] = {}
+        all_actors: list[ActorObs] = []
+        if obs.target is not None:
+            all_actors.append(obs.target)
+        for a in obs.nearby:
+            if obs.target is None or a.spawn_id != obs.target.spawn_id:
+                all_actors.append(a)
+        for a in all_actors:
+            if a.posture != "Dead":
+                akey = (int(a.spawn_id), int(a.revision))
+                living_actors_by_key[akey] = a
+                if a.kind == "Npc":
+                    living_npcs_by_id[int(a.spawn_id)] = akey
+
+        living_helpers_by_id: dict[int, tuple[int, int]] = {}
+        for m in obs.group:
+            if m.spawn_id is None or m.revision is None:
+                continue
+            mkey = (int(m.spawn_id), int(m.revision))
+            actor = living_actors_by_key.get(mkey)
+            # Match arbitrate::member (living, in-zone group member visible in obs or roster)
+            if actor is not None or m.hp_pct is None or m.hp_pct > 0:
+                living_helpers_by_id[int(m.spawn_id)] = mkey
+
+        # Prune departed, dead, or revision-changed actors from recency maps (matching focus.rs).
+        self._helper_swings = {
+            hkey: (nkey, at)
+            for hkey, (nkey, at) in self._helper_swings.items()
+            if living_helpers_by_id.get(hkey[0]) == hkey and living_npcs_by_id.get(nkey[0]) == nkey
+        }
+        self._npc_group_attacks = {
+            nkey: at
+            for nkey, at in self._npc_group_attacks.items()
+            if living_npcs_by_id.get(nkey[0]) == nkey
+        }
+        self._hit_me_last_ms = {
+            akey: at for akey, at in self._hit_me_last_ms.items() if akey in living_actors_by_key
+        }
+        for akey, a in living_actors_by_key.items():
+            if a.is_hitting_me:
+                self._hit_me_last_ms[akey] = now
+
+        # Target-hold memory
+        if obs.target is None or obs.target.posture == "Dead":
+            self._current_target_key = None
+            self._current_target_since_ms = None
+        else:
+            tkey = (int(obs.target.spawn_id), int(obs.target.revision))
+            if self._current_target_key != tkey:
+                self._current_target_key = tkey
+                self._current_target_since_ms = now
 
         self_id = obs.self_state.spawn_id
         inc = np.zeros(NUM_EVENT_SIGNALS, dtype=np.float64)
@@ -254,6 +466,29 @@ class EventRingAccumulator:
                         inc[0] += float(ev.damage)
                     if ev.defender_id == self_id:
                         inc[1] += float(ev.damage)
+                # Causal TankFocus / helper-swing tracking (focus.rs:45-70)
+                if ev.is_melee and ev.attacker_id is not None:
+                    hkey = living_helpers_by_id.get(int(ev.attacker_id))
+                    if hkey is not None:
+                        nkey = (
+                            living_npcs_by_id.get(int(ev.defender_id))
+                            if ev.defender_id is not None
+                            else None
+                        )
+                        if nkey is not None:
+                            self._helper_swings[hkey] = (nkey, now)
+                        else:
+                            self._helper_swings.pop(hkey, None)
+                if (
+                    ev.damage > 0
+                    and not ev.is_damage_shield
+                    and ev.attacker_id is not None
+                    and ev.defender_id is not None
+                    and int(ev.defender_id) in living_helpers_by_id
+                ):
+                    nkey = living_npcs_by_id.get(int(ev.attacker_id))
+                    if nkey is not None:
+                        self._npc_group_attacks[nkey] = now
             elif ev.kind == "ActionFeedback":
                 if ev.feedback == "TooFarAway":
                     inc[2] += 1.0
@@ -266,8 +501,19 @@ class EventRingAccumulator:
             elif ev.kind == "ActorDied" and ev.was_target:
                 inc[7] += 1.0
 
-        # Count local Rust rejections separately so server ActionFeedback is not double-counted.
+        # Count local Rust rejections separately and update generic Target outcome recency.
         for outcome in obs.action_outcomes:
+            if outcome.head == "Target":
+                if outcome.stage.kind == "Sent":
+                    self._target_pending_ticks.add(int(outcome.origin_tick_id))
+                elif (
+                    outcome.stage.kind == "Confirmed"
+                    and outcome.stage.confirmation == "TargetChanged"
+                ):
+                    self._target_pending_ticks.discard(int(outcome.origin_tick_id))
+                    self._last_target_confirmed_ms = now
+                elif outcome.stage.kind in ("TimedOut", "Rejected", "Failed"):
+                    self._target_pending_ticks.discard(int(outcome.origin_tick_id))
             if outcome.stage.kind == "Rejected":
                 reason = outcome.stage.reason
                 if reason == "OutOfMeleeRange":
@@ -279,12 +525,110 @@ class EventRingAccumulator:
                 elif reason == "TargetPendingConfirmation":
                     inc[6] += 1.0
 
+        # Recompute assist-member swing cache for the current AssistMember directive (if any).
+        self._assist_member_swung_ms.clear()
+        if (
+            obs.goal.kind == "AssistMember"
+            and obs.goal.member_spawn_id is not None
+            and obs.goal.member_revision is not None
+        ):
+            akey = (int(obs.goal.member_spawn_id), int(obs.goal.member_revision))
+            entry = self._helper_swings.get(akey)
+            if entry is not None:
+                self._assist_member_swung_ms[entry[0]] = entry[1]
+
         self._counts += inc[None, :]
         logged = np.log1p(np.maximum(self._counts, 0.0))
         # Scale dmg_dealt (0) and dmg_taken (1) by 1 / dmg_log_scale so totals above 147 don't clip.
         logged[:, 0:2] /= self._config.dmg_log_scale
         encoded = logged.reshape(-1)
         return np.clip(encoded, self._config.clip_min, self._config.clip_max).astype(np.float32)
+
+    def self_recency_features(self, now_ms: int) -> tuple[float, ...]:
+        """Return 10 causal self recency scalars (all times capped at `recency_cap_sec`)."""
+        cap = float(self._config.recency_cap_sec)
+        if self._npc_group_attacks:
+            latest_at = max(self._npc_group_attacks.values())
+            dt_ms = max(0, now_ms - latest_at)
+            npc_hit_seen = 1.0
+            npc_hit_age = _cap_age_ratio(now_ms, latest_at, cap)
+            npc_hit_2s = 1.0 if dt_ms < NPC_HIT_GROUP_WINDOW_MS else 0.0
+        else:
+            npc_hit_seen = 0.0
+            npc_hit_age = 0.0
+            npc_hit_2s = 0.0
+
+        if self._current_target_key is not None and self._current_target_since_ms is not None:
+            tgt_seen = 1.0
+            tgt_age = _cap_age_ratio(now_ms, self._current_target_since_ms, cap)
+        else:
+            tgt_seen = 0.0
+            tgt_age = 0.0
+
+        tgt_pending = 1.0 if self._target_pending_ticks else 0.0
+
+        if self._last_target_confirmed_ms is not None:
+            conf_seen = 1.0
+            conf_age = _cap_age_ratio(now_ms, self._last_target_confirmed_ms, cap)
+        else:
+            conf_seen = 0.0
+            conf_age = 0.0
+
+        if self._goal_changed_ms is not None:
+            goal_seen = 1.0
+            goal_age = _cap_age_ratio(now_ms, self._goal_changed_ms, cap)
+        else:
+            goal_seen = 0.0
+            goal_age = 0.0
+
+        return (
+            npc_hit_seen,
+            npc_hit_age,
+            npc_hit_2s,
+            tgt_seen,
+            tgt_age,
+            tgt_pending,
+            conf_seen,
+            conf_age,
+            goal_seen,
+            goal_age,
+        )
+
+    def entity_recency_features(
+        self, actor_key: tuple[int, int], now_ms: int
+    ) -> tuple[float, float, float, float, float, float, float]:
+        """Return 7 causal entity recency scalars: helper_swung(3), assist_swung(2), hit_me(2)."""
+        cap = float(self._config.recency_cap_sec)
+        latest_swing: int | None = None
+        for tgt_key, at_ms in self._helper_swings.values():
+            if tgt_key == actor_key and (latest_swing is None or at_ms > latest_swing):
+                latest_swing = at_ms
+        if latest_swing is not None:
+            hs_seen = 1.0
+            hs_age = _cap_age_ratio(now_ms, latest_swing, cap)
+            hs_5s = 1.0 if max(0, now_ms - latest_swing) < HELPER_SWING_WINDOW_MS else 0.0
+        else:
+            hs_seen = 0.0
+            hs_age = 0.0
+            hs_5s = 0.0
+
+        assist_at = self._assist_member_swung_ms.get(actor_key)
+        if assist_at is not None:
+            as_seen = 1.0
+            as_age = _cap_age_ratio(now_ms, assist_at, cap)
+        else:
+            as_seen = 0.0
+            as_age = 0.0
+
+        hit_at = self._hit_me_last_ms.get(actor_key)
+        if hit_at is not None:
+            hm_seen = 1.0
+            hm_age = _cap_age_ratio(now_ms, hit_at, cap)
+        else:
+            hm_seen = 0.0
+            hm_age = 0.0
+
+        return (hs_seen, hs_age, hs_5s, as_seen, as_age, hm_seen, hm_age)
 
 
 def select_ordered_entities(obs: AgentObservation) -> tuple[ActorObs, ...]:
@@ -538,7 +882,9 @@ def featurize_observation(
         ring = EventRingAccumulator(config=config)
         event_feats = ring.update(obs, reset=True)
     else:
-        event_feats = event_ring.update(obs, reset=reset_event_ring)
+        ring = event_ring
+        event_feats = ring.update(obs, reset=reset_event_ring)
+    now_ms = int(obs.tick_ms)
 
     lo, hi = config.clip_min, config.clip_max
     self_s = obs.self_state
@@ -646,6 +992,13 @@ def featurize_observation(
     # Rolling EventRing + outcomes (16)
     self_vec[off : off + len(event_feats)] = event_feats
     off += len(event_feats)
+
+    # Self absolute level + causal combat recency memory (1 + 10 = 11)
+    self_vec[off] = _clip_finite(self_s.level / 60.0, 0.0, hi)
+    off += 1
+    self_recency = ring.self_recency_features(now_ms)
+    self_vec[off : off + len(self_recency)] = self_recency
+    off += len(self_recency)
     assert off == SELF_DIM
 
     # --- B. Entity Set Tensor ---
@@ -719,9 +1072,12 @@ def featurize_observation(
             rel_approach = -(rvx * ux + rvy * uy)
             # Right-of-LOS unit vector in EQ axes (X west, Y north) is (-uy, ux)
             rel_lateral = rvx * (-uy) + rvy * ux
+            # Actor's own outward radial velocity (goal/chase.rs::fleeing uses actor.vel, not rel).
+            actor_outward_vel = actor.vel[0] * ux + actor.vel[1] * uy
         else:
             rel_approach = 0.0
             rel_lateral = 0.0
+            actor_outward_vel = 0.0
 
         row[c] = _clip_finite(actor.body_radius / config.body_radius_scale, lo, hi)
         row[c + 1] = 1.0 if actor.in_melee_range else 0.0
@@ -762,6 +1118,15 @@ def featurize_observation(
             row[c + 2] = group_hp_by_spawn.get(actor.hitting_group_member, 0.0)
             members_being_hit.add(actor.hitting_group_member)
         c += 3
+
+        # Actor outward velocity + causal combat recency memory (1 + 7 = 8)
+        row[c] = _clip_finite(actor_outward_vel / config.vel_scale, lo, hi)
+        c += 1
+        ent_recency = ring.entity_recency_features(
+            (int(actor.spawn_id), int(actor.revision)), now_ms
+        )
+        row[c : c + len(ent_recency)] = ent_recency
+        c += len(ent_recency)
         assert c == ENTITY_DIM
 
     # --- C. Group Roster Tensor ---

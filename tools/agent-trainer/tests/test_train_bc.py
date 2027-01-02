@@ -3120,7 +3120,7 @@ def test_rev3_solo_only_mix_with_rev4_group_and_saved_mask_stuck_roundtrip(
             steps=(
                 AgentStepInput(
                     agent_id=1,
-                    session_id=900,
+                    session_id=901,
                     control_epoch=1,
                     episode_id=1,
                     tick_id=2,
@@ -3152,7 +3152,7 @@ def test_rev3_solo_only_mix_with_rev4_group_and_saved_mask_stuck_roundtrip(
     sib_dir = tmp_path / "sibling_run"
     sib_dir.mkdir()
     sib_ckpt = sib_dir / "model_best.pt"
-    save_policy_weights(TacticalPolicyNet(), sib_ckpt)
+    torch.save(TacticalPolicyNet().state_dict(), sib_ckpt)
     FeaturizerConfig(mask_stuck=False).save_json(sib_dir / "featurizer_config.json")
     eng_sib = load_engine_from_checkpoint(sib_ckpt, device="cpu", deterministic=True)
     assert eng_sib.featurizer_config.mask_stuck is False
@@ -3343,3 +3343,52 @@ def test_time_stretch_cuts_all_slots_at_the_same_place_of_the_file() -> None:
     for seg, bucket in cut:
         assert {f.tick_id // 10 for f in seg.frames} == {bucket}
     assert {b for seg, b in cut if seg.key[0] == 3} == {0, 1, 3, 4, 5}
+
+
+def test_rare_window_oversampling_cap_and_situation_selection() -> None:
+    """Situation-based training weights cap at <= 5x and select only rare combat windows."""
+    from eq_agent_trainer.contract import CombatIntent, GoalDirective, TargetAction
+    from eq_agent_trainer.train_bc import compute_rare_window_weights
+
+    with pytest.raises(ValueError, match="rare_window_weight"):
+        BCTrainConfig(rare_window_weight=5.5)
+    with pytest.raises(ValueError, match="rare_window_weight"):
+        BCTrainConfig(rare_window_weight=0.5)
+
+    heur = TrajectorySource(kind="Heuristic")
+    cfg = BCTrainConfig(
+        burn_in=0, train_len=4, device="cpu", use_bf16=False, rare_window_weight=4.0
+    )
+    raw = _make_sourced_episode(agent_id=1, session_id=701, episode_id=1, sources=[heur] * 12)
+    frames: list[TrajectoryFrame] = []
+    for t, f in enumerate(raw):
+        obs = dataclasses.replace(
+            f.obs,
+            goal=GoalDirective(kind="HoldCamp", x=0.0, y=0.0, z=0.0, role="MainTank"),
+            self_state=dataclasses.replace(f.obs.self_state, auto_attack_on=(t == 5)),
+        )
+        # Normal ticks have no attack/target change; tick 5 has AttackOff; tick 9 has tank switch
+        if t == 5:
+            intent = dataclasses.replace(f.intent, combat=CombatIntent(auto_attack=False))
+        elif t == 9:
+            ent = obs.nearby[0]
+            intent = dataclasses.replace(
+                f.intent,
+                combat=CombatIntent(
+                    target=TargetAction(kind="Select", spawn_id=ent.spawn_id, revision=ent.revision)
+                ),
+            )
+        else:
+            intent = dataclasses.replace(f.intent, combat=CombatIntent())
+        frames.append(dataclasses.replace(f, obs=obs, intent=intent))
+
+    ep = prepare_episode((1, 701, 1), frames, cfg)
+    windows = [(0, 0), (0, 4), (0, 8)]
+    weights = compute_rare_window_weights([ep], windows, train_len=4, rare_weight=4.0)
+    assert weights == [1.0, 4.0, 4.0]
+    assert max(weights) <= 5.0
+    assert compute_rare_window_weights([ep], windows, train_len=4, rare_weight=1.0) == [
+        1.0,
+        1.0,
+        1.0,
+    ]

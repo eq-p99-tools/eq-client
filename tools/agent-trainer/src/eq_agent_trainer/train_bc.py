@@ -104,10 +104,12 @@ from eq_agent_trainer.featurizer import (
     TARGET_PTR_ENTITY_OFFSET,
     ActionMasks,
     EventRingAccumulator,
+    FeaturizedObservation,
     FeaturizerConfig,
     compute_action_masks,
     encode_frame_to_labels,
     featurize_observation,
+    should_reset_combat_memory,
     target_ptr_changes_target,
 )
 from eq_agent_trainer.model import (
@@ -120,6 +122,7 @@ from eq_agent_trainer.model import (
     validate_policy_state_dict,
 )
 from eq_agent_trainer.targeting import (
+    ROLE_CODE_MAIN_TANK,
     TankFocus,
     TargetGameplayReport,
     assist_goal_group_slot,
@@ -197,6 +200,9 @@ class BCTrainConfig:
     # Use multi-positive set loss over the narrowed best-rank tie set (tank -> in_melee_range ->
     # min_hp+5 -> min_dist+2) and suppress target loss on switches away from a kept target.
     use_tie_set_loss: bool = True
+    # Situation-based training window oversampling multiplier (strictly in [1.0, 5.0]); never
+    # applied to validation or grading.
+    rare_window_weight: float = 1.0
 
     def __post_init__(self) -> None:
         if self.group_split_mode not in GROUP_SPLIT_MODES:
@@ -207,6 +213,12 @@ class BCTrainConfig:
         if not math.isfinite(self.group_stretch_sec) or self.group_stretch_sec <= 0.0:
             raise ValueError(
                 f"group_stretch_sec must be finite and > 0, got {self.group_stretch_sec!r}"
+            )
+        if not math.isfinite(self.rare_window_weight) or not (
+            1.0 <= self.rare_window_weight <= 5.0
+        ):
+            raise ValueError(
+                f"rare_window_weight must be in [1.0, 5.0], got {self.rare_window_weight!r}"
             )
 
     def to_dict(self) -> dict[str, Any]:
@@ -616,11 +628,16 @@ def prepare_episode(
     wrong_place_flags: Sequence[bool] | None = None,
     recording_name: str | None = None,
     recording_deaths: int | None = None,
+    precomputed_feats: Sequence[FeaturizedObservation] | None = None,
 ) -> PreparedEpisode:
     """Featurize an episode sequentially with causal `EventRingAccumulator` and action masks."""
     n = len(frames)
     if n == 0:
         raise ValueError(f"Episode {key} has zero frames")
+    if precomputed_feats is not None and len(precomputed_feats) != n:
+        raise ValueError(
+            f"precomputed_feats length ({len(precomputed_feats)}) must match frames ({n})"
+        )
     resolved_tie_rule_version = validate_target_tie_rule_version(target_tie_rule_version)
     if tank_target_spawn_ids is not None and len(tank_target_spawn_ids) != n:
         raise ValueError(
@@ -734,14 +751,29 @@ def prepare_episode(
     target_tank_assist_slot = np.full(n, -1, dtype=np.int8)
 
     ring = EventRingAccumulator(config=featurizer_config)
+    prev_obs = None
+    prev_epoch: int | None = None
     for t, frame in enumerate(frames):
-        reset = bool(t == 0 or frame.episode_reset or frame.recurrent_reset)
-        feat = featurize_observation(
-            frame.obs,
-            event_ring=ring,
-            reset_event_ring=reset,
-            config=featurizer_config,
-        )
+        if precomputed_feats is not None:
+            feat = precomputed_feats[t]
+        else:
+            epoch_rose = prev_epoch is not None and frame.control_epoch > prev_epoch
+            reset_memory = should_reset_combat_memory(
+                prev_obs,
+                frame.obs,
+                same_session=True,
+                episode_reset=frame.episode_reset,
+                recurrent_reset=bool(frame.recurrent_reset or epoch_rose),
+                follows_gap=bool(t == 0 and started_after_cut),
+            )
+            feat = featurize_observation(
+                frame.obs,
+                event_ring=ring,
+                reset_event_ring=reset_memory,
+                config=featurizer_config,
+            )
+            prev_obs = frame.obs
+            prev_epoch = frame.control_epoch
         labels = encode_frame_to_labels(frame, feat.ordered_entities, feat.ordered_group)
         # Recompute combat masks with the recorded target-mutation barrier state.
         masks = (
@@ -2260,6 +2292,110 @@ def _recording_run_label(path: Path) -> str:
     return path.stem or path.name
 
 
+def build_file_featurized_observations(
+    frames: Sequence[TrajectoryFrame],
+    gap_offsets: tuple[int, ...] = (),
+    featurizer_config: FeaturizerConfig = DEFAULT_FEATURIZER_CONFIG,
+) -> list[FeaturizedObservation]:
+    """Featurize every frame of a recording in live-equivalent chronological order.
+
+    Mirrors `PolicyServerEngine.step_batch` tick-for-tick: one `EventRingAccumulator` per
+    `agent_id`, persisting combat recency across goal changes (`episode_reset`) and exclusion
+    cuts, and resetting only on run/session start, recording gaps, zoning, or character death.
+    """
+    out: list[FeaturizedObservation] = []
+    start = 0
+    for end in (*gap_offsets, len(frames)):
+        after_gap = start > 0
+        # agent_id -> (ring, last_session_id, last_control_epoch, last_obs)
+        by_agent: dict[int, tuple[EventRingAccumulator, int, int, Any]] = {}
+        for frame in frames[start:end]:
+            aid = int(frame.agent_id)
+            st = by_agent.get(aid)
+            if st is None:
+                ring = EventRingAccumulator(config=featurizer_config)
+                reset_memory = True
+            else:
+                ring, last_sess, last_epoch, last_obs = st
+                same_session = int(frame.session_id) == last_sess
+                epoch_rose = same_session and int(frame.control_epoch) > last_epoch
+                reset_memory = should_reset_combat_memory(
+                    last_obs,
+                    frame.obs,
+                    same_session=same_session,
+                    episode_reset=frame.episode_reset,
+                    recurrent_reset=bool(frame.recurrent_reset or epoch_rose),
+                    follows_gap=False,
+                )
+            if after_gap and st is None:
+                reset_memory = True
+            feat = featurize_observation(
+                frame.obs,
+                event_ring=ring,
+                reset_event_ring=reset_memory,
+                config=featurizer_config,
+            )
+            if any(ev.kind == "SelfDied" for ev in frame.obs.events):
+                ring.reset()
+            by_agent[aid] = (ring, int(frame.session_id), int(frame.control_epoch), frame.obs)
+            out.append(feat)
+        start = end
+    return out
+
+
+def compute_rare_window_weights(
+    episodes: Sequence[PreparedEpisode],
+    windows: Sequence[tuple[int, int]],
+    *,
+    train_len: int,
+    rare_weight: float,
+) -> list[float]:
+    """Return per-window training weights in `[1.0, 5.0]` chosen strictly by combat situation.
+
+    A training window receives `rare_weight` (capped at `<= 5.0`) if its supervised suffix
+    contains any valid, non-excluded tick with:
+      1. `auto_attack == AttackOff` (label 2), OR
+      2. a MainTank entity `target_ptr` switch (`ptr >= TARGET_PTR_ENTITY_OFFSET` and not
+         `target_loss_suppressed`), OR
+      3. a segment-start / goal-change (`t <= 1`) `auto_attack != NoOp`.
+    """
+    if rare_weight <= 1.0:
+        return [1.0] * len(windows)
+    capped = min(5.0, float(rare_weight))
+    weights: list[float] = []
+    for ep_idx, sup_start in windows:
+        ep = episodes[ep_idx]
+        sup_end = min(ep.length, sup_start + train_len)
+        sl = slice(sup_start, sup_end)
+        valid = (ep.sample_weight[sl] > 0.0) & (~ep.dead_or_unconscious[sl]) & (~ep.wrong_place[sl])
+        if not bool(valid.any()):
+            weights.append(1.0)
+            continue
+        has_atk_off = bool((valid & (ep.auto_attack[sl] == 2)).any())
+        is_tank_sw = (
+            valid
+            & (ep.target_role_code[sl] == ROLE_CODE_MAIN_TANK)
+            & (ep.target_ptr[sl] >= TARGET_PTR_ENTITY_OFFSET)
+        )
+        if ep.target_loss_suppressed is not None:
+            is_tank_sw = is_tank_sw & (~ep.target_loss_suppressed[sl])
+        has_tank_switch = bool(is_tank_sw.any())
+        has_start_atk = False
+        if sup_start <= 1:
+            end_start = min(sup_end, 2)
+            for t_i in range(sup_start, end_start):
+                if (
+                    ep.sample_weight[t_i] > 0.0
+                    and not ep.dead_or_unconscious[t_i]
+                    and not ep.wrong_place[t_i]
+                    and ep.auto_attack[t_i] != 0
+                ):
+                    has_start_atk = True
+                    break
+        weights.append(capped if (has_atk_off or has_tank_switch or has_start_atk) else 1.0)
+    return weights
+
+
 @dataclass(slots=True)
 class _LoadedSegmentEntry:
     seg: EpisodeSegment
@@ -2274,6 +2410,7 @@ class _LoadedSegmentEntry:
     wrong_place: tuple[bool, ...]
     recording_name: str
     recording_deaths: int
+    feats: tuple[FeaturizedObservation, ...]
 
 
 def load_episodes_from_paths(
@@ -2445,6 +2582,7 @@ def load_episodes_from_paths(
         tank_focus_snaps = (
             build_tank_focus_snapshots(res.frames, gap_offsets) if resolved_tie_ver >= 2 else []
         )
+        file_feats = build_file_featurized_observations(res.frames, gap_offsets, featurizer_config)
         post_death_flags = compute_post_death_return_flags(res.frames, gap_offsets)
         dead_unconscious_flags = compute_dead_or_unconscious_flags(res.frames)
         wrong_place_flags = (
@@ -2469,6 +2607,12 @@ def load_episodes_from_paths(
             if not t_focus:
                 return None
             return tuple(t_focus[i] for i in seg.frame_indices)
+
+        def _seg_feats(
+            seg: EpisodeSegment,
+            f_all: list[FeaturizedObservation] = file_feats,
+        ) -> tuple[FeaturizedObservation, ...]:
+            return tuple(f_all[i] for i in seg.frame_indices)
 
         def _seg_flags(
             seg: EpisodeSegment,
@@ -2502,6 +2646,7 @@ def load_episodes_from_paths(
                 wrong_place=_seg_flags(seg, wp_flags),
                 recording_name=r_name,
                 recording_deaths=r_deaths,
+                feats=_seg_feats(seg),
             )
 
         if manifest is not None:
@@ -2578,6 +2723,7 @@ def load_episodes_from_paths(
                 wrong_place_flags=entry.wrong_place,
                 recording_name=entry.recording_name,
                 recording_deaths=entry.recording_deaths,
+                precomputed_feats=entry.feats,
             )
         )
     return prepared
@@ -3083,11 +3229,29 @@ def train_bc(
     final_train_metrics = BCEvalMetrics()
     rng = random.Random(cfg.seed)
 
+    train_win_weights = compute_rare_window_weights(
+        train_eps, train_windows, train_len=cfg.train_len, rare_weight=cfg.rare_window_weight
+    )
+    if cfg.rare_window_weight > 1.0:
+        n_rare = sum(1 for w in train_win_weights if w > 1.0)
+        LOGGER.info(
+            "Rare-situation training oversampling active: weight=%.2fx on %d/%d windows (%.1f%%)",
+            cfg.rare_window_weight,
+            n_rare,
+            len(train_windows),
+            100.0 * n_rare / max(1, len(train_windows)),
+        )
+
     try:
         for epoch in range(1, cfg.epochs + 1):
             model.train()
-            shuffled = list(train_windows)
-            rng.shuffle(shuffled)
+            if cfg.rare_window_weight > 1.0:
+                shuffled = rng.choices(
+                    train_windows, weights=train_win_weights, k=len(train_windows)
+                )
+            else:
+                shuffled = list(train_windows)
+                rng.shuffle(shuffled)
             epoch_stats: list[dict[str, Any]] = []
             train_ep_preds = [EpisodeActionPredictions.empty(ep.length) for ep in train_eps]
 
@@ -3300,6 +3464,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "(revert target_ptr head to single-label CE for ablations)."
         ),
     )
+    parser.add_argument(
+        "--rare-window-weight",
+        type=float,
+        default=1.0,
+        help=(
+            "Situation-based training window oversampling weight in [1.0, 5.0] for AttackOff, "
+            "MainTank entity switch, and segment-start auto_attack windows (never used in eval)."
+        ),
+    )
     return parser
 
 
@@ -3326,6 +3499,7 @@ def main(argv: list[str] | None = None) -> None:
         split_file=args.split_file,
         keep_epochs=args.keep_epochs,
         use_tie_set_loss=not args.no_tie_set_loss,
+        rare_window_weight=args.rare_window_weight,
     )
     res = train_bc(args.dataset, args.run_dir, cfg, init_checkpoint=args.init_checkpoint)
     LOGGER.info(

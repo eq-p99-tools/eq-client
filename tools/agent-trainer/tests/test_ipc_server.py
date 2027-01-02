@@ -753,13 +753,13 @@ def test_control_epoch_rising_resets_lower_is_stale_and_new_session_resets(
     assert len(r1.actions) == 1
     h_after_t1 = engine.get_agent_hidden(1, 0)
     assert h_after_t1 is not None and not torch.all(h_after_t1 == 0.0)
-    assert float(recorded[-1].featurized.self_vec[-16:].sum()) > 0.0
+    assert float(recorded[-1].featurized.self_vec[98:114].sum()) > 0.0
 
     # Tick 2: same epoch=3, no damage -> GRU evolves and EventRing still carries decayed damage
     engine.step_batch(1, _batch(2, _step(aid=0, sid=500, epoch=3, tick=2, dmg=0)))
     h_after_t2 = engine.get_agent_hidden(1, 0)
     assert h_after_t2 is not None and not torch.allclose(h_after_t1, h_after_t2)
-    ring_tail_before_rise = recorded[-1].featurized.self_vec[-16:].copy()
+    ring_tail_before_rise = recorded[-1].featurized.self_vec[98:114].copy()
     assert float(ring_tail_before_rise.sum()) > 0.0
 
     # Tick 3: rising control_epoch (3 -> 4) with recurrent_reset=False & episode_reset=False
@@ -777,7 +777,7 @@ def test_control_epoch_rising_resets_lower_is_stale_and_new_session_resets(
     assert r3.actions[0].control_epoch == 4
     assert torch.all(recorded[-1].h_in == 0.0)
     assert recorded[-1].recurrent_reset is True
-    assert float(recorded[-1].featurized.self_vec[-16:].sum()) == 0.0
+    assert float(recorded[-1].featurized.self_vec[98:114].sum()) == 0.0
     h_after_rise = engine.get_agent_hidden(1, 0)
     assert h_after_rise is not None
     h_snapshot_before_stale = h_after_rise.clone()
@@ -904,7 +904,7 @@ def test_tcp_reconnect_clears_state_with_and_without_recurrent_reset() -> None:
             )
             assert r_reconn_flag is not None
             assert torch.all(recorded[0].h_in == 0.0)
-            assert float(recorded[0].featurized.self_vec[-16:].sum()) == 0.0
+            assert float(recorded[0].featurized.self_vec[98:114].sum()) == 0.0
             await c2.close()
             await asyncio.sleep(0.05)
 
@@ -934,7 +934,7 @@ def test_tcp_reconnect_clears_state_with_and_without_recurrent_reset() -> None:
             )
             assert r_reconn_no_flag is not None
             assert torch.all(recorded[0].h_in == 0.0)
-            assert float(recorded[0].featurized.self_vec[-16:].sum()) == 0.0
+            assert float(recorded[0].featurized.self_vec[98:114].sum()) == 0.0
             await c3.close()
         finally:
             await server.stop()
@@ -1066,3 +1066,235 @@ def test_serve_refuses_a_temperature_that_would_do_nothing(
         serve.main(["--checkpoint", "unused", "--temperature", "0.5"])
     assert refused.value.code == 2
     assert "requires --stochastic" in capsys.readouterr().err
+
+
+def test_training_and_live_play_featurizer_exact_tick_parity(tmp_path: Path) -> None:
+    """Offline training and live PolicyServerEngine produce bit-identical features tick-for-tick.
+
+    Covers:
+    - same-tick helper swing + NPC-on-group hit in both event orders,
+    - goal change (`episode_reset=True`, `recurrent_reset=True`) keeping combat memory alive,
+    - pause/gap (`recurrent_reset=True`, `episode_reset=False`) resetting memory to `"never"`,
+    - zoning (`admission_id` + `zone` change) resetting memory to `"never"`,
+    - character death (`SelfDied`) resetting memory to `"never"`.
+    """
+    import numpy as np
+
+    from eq_agent_trainer.constants import OBSERVATION_REVISION
+    from eq_agent_trainer.contract import (
+        ActionOutcome,
+        ActionOutcomeStage,
+        AgentIntent,
+        CombatIntent,
+        GoalDirective,
+        LocomotionIntent,
+        TrajectoryFileHeader,
+        TrajectoryFrame,
+        TrajectorySource,
+    )
+    from eq_agent_trainer.dataset import RecordingReport, write_eqtraj, write_recording_report
+    from eq_agent_trainer.train_bc import BCTrainConfig, load_episodes_from_paths
+    from tests.synthetic_fixtures import make_actor, make_group_obs
+
+    base = make_group_obs(tick_ms=1000)
+    helper_m = next(m for m in base.group if m.spawn_id is not None and m.revision is not None)
+    helper_id = int(helper_m.spawn_id)
+    helper_rev = int(helper_m.revision)
+    mob_a = make_actor(spawn_id=601, revision=1, distance=8.0, hp_pct=90, is_hitting_me=True)
+    mob_b = make_actor(spawn_id=602, revision=1, distance=10.0, hp_pct=70, is_hitting_me=True)
+    g_hold = GoalDirective(kind="HoldCamp", x=0.0, y=0.0, z=0.0, role="MainTank")
+    g_assist = GoalDirective(
+        kind="AssistMember", member_spawn_id=helper_id, member_revision=helper_rev, role="MeleeDps"
+    )
+    ev_swing = AgentEvent(
+        kind="CombatHit", attacker_id=helper_id, defender_id=602, damage=0, is_melee=True
+    )
+    ev_hit_grp = AgentEvent(
+        kind="CombatHit", attacker_id=601, defender_id=helper_id, damage=12, is_melee=True
+    )
+    ev_dead = AgentEvent(kind="SelfDied")
+    out_conf = ActionOutcome(
+        origin_tick_id=1,
+        head="Target",
+        stage=ActionOutcomeStage(kind="Confirmed", confirmation="TargetChanged"),
+    )
+
+    def _mk_obs(
+        tick_ms: int,
+        *,
+        goal: GoalDirective = g_hold,
+        events: tuple[AgentEvent, ...] = (),
+        outcomes: tuple[ActionOutcome, ...] = (),
+        zone: str = "ecommons",
+        admission_id: int = 1,
+    ):
+        return dataclasses.replace(
+            base,
+            tick_ms=tick_ms,
+            zone=zone,
+            admission_id=admission_id,
+            goal=goal,
+            target=mob_a,
+            nearby=(mob_a, mob_b),
+            events=events,
+            action_outcomes=outcomes,
+        )
+
+    specs = [
+        # (ep_id, tick_id, ep_reset, rec_reset, obs)
+        (1, 1, True, True, _mk_obs(1000)),
+        # Same-tick hits in order A
+        (1, 2, False, False, _mk_obs(1100, events=(ev_swing, ev_hit_grp))),
+        # Goal change (ep 1 -> 2): combat memory MUST NOT reset!
+        (2, 3, True, True, _mk_obs(1200, goal=g_assist, outcomes=(out_conf,))),
+        # Same-tick hits in reverse order B
+        (2, 4, False, False, _mk_obs(1300, goal=g_assist, events=(ev_hit_grp, ev_swing))),
+        # Pause/gap (recurrent_reset=True, episode_reset=False): MUST reset to "never"
+        (2, 5, False, True, _mk_obs(1400, goal=g_assist)),
+        # Re-establish memory, then zone change: MUST reset to "never"
+        (2, 6, False, False, _mk_obs(1500, goal=g_assist, events=(ev_swing, ev_hit_grp))),
+        (3, 7, True, True, _mk_obs(1600, goal=g_hold, zone="nro", admission_id=2)),
+        # Re-establish memory, then SelfDied + respawn tick: MUST reset to "never"
+        (
+            3,
+            8,
+            False,
+            False,
+            _mk_obs(1700, goal=g_hold, zone="nro", admission_id=2, events=(ev_swing,)),
+        ),
+        (
+            3,
+            9,
+            False,
+            False,
+            _mk_obs(1800, goal=g_hold, zone="nro", admission_id=2, events=(ev_dead,)),
+        ),
+        (4, 10, True, True, _mk_obs(1900, goal=g_hold, zone="nro", admission_id=2)),
+    ]
+    frames = [
+        TrajectoryFrame(
+            schema_version=OBS_SCHEMA_VERSION,
+            agent_id=1,
+            session_id=99,
+            control_epoch=1,
+            episode_id=ep_id,
+            tick_id=tick_id,
+            episode_reset=ep_rst,
+            recurrent_reset=rec_rst,
+            fallback_tick=False,
+            obs=obs,
+            intent=AgentIntent(locomotion=LocomotionIntent(kind="Idle"), combat=CombatIntent()),
+            source=TrajectorySource(kind="Heuristic"),
+        )
+        for ep_id, tick_id, ep_rst, rec_rst, obs in specs
+    ]
+
+    path = tmp_path / "parity.eqtraj"
+    header = TrajectoryFileHeader(
+        schema_version=OBS_SCHEMA_VERSION,
+        created_unix_ms=1_766_800_000_000,
+        zstd_compressed=False,
+        debug_text_included=False,
+        host_kind="Headless",
+    )
+    n_written = write_eqtraj(path, header, frames)
+    write_recording_report(
+        path,
+        RecordingReport(
+            frames=n_written,
+            bytes=path.stat().st_size,
+            lost=0,
+            observation_revision=OBSERVATION_REVISION,
+        ),
+    )
+
+    # 1. Offline training loader
+    cfg = BCTrainConfig(burn_in=0, train_len=4, device="cpu", use_bf16=False)
+    prepared = load_episodes_from_paths([path], cfg)
+    train_by_tick: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
+    ep_frames_map: dict[tuple[int, int, int], list[int]] = {}
+    for ep_id, tick_id, *_ in specs:
+        ep_frames_map.setdefault((1, 99, ep_id), []).append(tick_id)
+    for ep in prepared:
+        tids = ep_frames_map[ep.key]
+        for idx, tid in enumerate(tids):
+            train_by_tick[tid] = (
+                ep.self_vec[idx],
+                ep.entities[idx],
+                ep.entity_mask[idx],
+                ep.group[idx],
+                ep.group_mask[idx],
+            )
+
+    # 2. Live PolicyServerEngine stream of the exact same run
+    live_by_tick: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
+
+    def _on_step(recs: list[StepInferenceRecord]) -> None:
+        for r in recs:
+            f = r.featurized
+            live_by_tick[r.tick_id] = (
+                f.self_vec.copy(),
+                f.entities.copy(),
+                f.entity_mask.copy(),
+                f.group.copy(),
+                f.group_mask.copy(),
+            )
+
+    def _on_term(recs: list[TerminalStepRecord]) -> None:
+        for r in recs:
+            f = r.featurized
+            live_by_tick[r.tick_id] = (
+                f.self_vec.copy(),
+                f.entities.copy(),
+                f.entity_mask.copy(),
+                f.group.copy(),
+                f.group_mask.copy(),
+            )
+
+    engine = PolicyServerEngine(
+        TacticalPolicyNet(),
+        device="cpu",
+        deterministic=True,
+        policy_version=1,
+        step_callback=_on_step,
+        terminal_callback=_on_term,
+    )
+    for ep_id, tick_id, ep_rst, rec_rst, obs in specs:
+        engine.step_batch(
+            1,
+            TickBatch(
+                protocol_version=PROTOCOL_VERSION,
+                schema_version=OBS_SCHEMA_VERSION,
+                batch_tick_id=tick_id,
+                steps=(
+                    AgentStepInput(
+                        agent_id=1,
+                        session_id=99,
+                        control_epoch=1,
+                        episode_id=ep_id,
+                        tick_id=tick_id,
+                        episode_reset=ep_rst,
+                        recurrent_reset=rec_rst,
+                        prev_tick_fallback=False,
+                        obs=obs,
+                    ),
+                ),
+            ),
+        )
+
+    assert sorted(train_by_tick) == sorted(live_by_tick) == [t for _, t, *_ in specs]
+    for tid in sorted(train_by_tick):
+        for arr_i in range(5):
+            np.testing.assert_array_equal(
+                train_by_tick[tid][arr_i],
+                live_by_tick[tid][arr_i],
+                err_msg=f"Mismatch at tick_id={tid} array={arr_i}",
+            )
+    # Explicitly verify key semantic transitions on BOTH streams:
+    # Tick 3 (after goal change): combat memory persisted AND goal_changed_seen=1, age=0
+    assert train_by_tick[3][0][115] == 1.0  # npc_hit_group_seen persisted across goal change
+    assert train_by_tick[3][0][123] == 1.0 and train_by_tick[3][0][124] == 0.0  # goal_changed
+    # Tick 5 (after gap), Tick 7 (after zone), Tick 10 (after death): reset to "never"
+    for rst_tid in (5, 7, 10):
+        assert tuple(train_by_tick[rst_tid][0][115:118]) == (0.0, 0.0, 0.0), rst_tid
+        assert tuple(train_by_tick[rst_tid][1][1, 47:50]) == (0.0, 0.0, 0.0), rst_tid
