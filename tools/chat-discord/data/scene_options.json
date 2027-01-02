@@ -1,0 +1,75 @@
+{
+  "zones": [
+    "High Keep",
+    "Crushbone",
+    "East Commonlands",
+    "Blackburrow",
+    "Qeynos Hills",
+    "West Freeport",
+    "North Ro",
+    "Unrest",
+    "Mistmoore",
+    "Najena"
+  ],
+  "characters": [
+    {
+      "name": "Dornn",
+      "class": "Warrior",
+      "level": 28,
+      "race": "Dwarf",
+      "manner": "has played for years, types short, practical, knows the camps"
+    },
+    {
+      "name": "Lyssa",
+      "class": "Cleric",
+      "level": 26,
+      "race": "Halfling",
+      "manner": "friendly, main healer of a small guild, talks a lot while medding"
+    },
+    {
+      "name": "Orrin",
+      "class": "Paladin",
+      "level": 30,
+      "race": "Human",
+      "manner": "older player, polite, asks before pulling, goes afk for his kids"
+    },
+    {
+      "name": "Tazrin",
+      "class": "Rogue",
+      "level": 24,
+      "race": "Gnome",
+      "manner": "jokes around, complains about exp, always asks what dropped"
+    },
+    {
+      "name": "Corva",
+      "class": "Ranger",
+      "level": 27,
+      "race": "Wood Elf",
+      "manner": "quiet, mostly one-word answers, watching a show on the side"
+    },
+    {
+      "name": "Hobb",
+      "class": "Shaman",
+      "level": 25,
+      "race": "Troll",
+      "manner": "new to the class, asks questions, makes lots of typos"
+    }
+  ],
+  "scenarios": [
+    "the group is waiting for a puller in High Keep",
+    "two goblins come down the stairs",
+    "the healer is low on mana after a long fight",
+    "a member has just died and the group is deciding whether to retreat",
+    "the group is resting by the zone line after a bad pull",
+    "someone spots a named creature across the room",
+    "the tank is stunned and the creature turns on the healer",
+    "the group is looking for one more member before trying the camp"
+  ],
+  "channels": [
+    "group",
+    "guild",
+    "say",
+    "ooc",
+    "tell"
+  ]
+}

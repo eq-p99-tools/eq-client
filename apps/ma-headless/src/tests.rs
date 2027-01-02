@@ -42,6 +42,26 @@ pub(super) fn args(extra: &[&str]) -> Args {
 }
 
 #[test]
+fn decision_log_is_opt_in_and_only_for_the_builtin_policy() {
+    assert!(args(&[]).decision_timings.is_none());
+    let parse = |policy| {
+        args(&[
+            "--eq-dir",
+            ".",
+            "--decision-timings",
+            "timings.csv",
+            "--policy",
+            policy,
+        ])
+    };
+    assert!(parse("heuristic").clients(field).is_ok());
+    assert_eq!(
+        parse("ipc://127.0.0.1:7777").clients(field).err(),
+        Some("--decision-timings requires the heuristic policy")
+    );
+}
+
+#[test]
 fn timing_path_is_opt_in_and_requires_an_ipc_policy() {
     assert!(args(&[]).ipc_timings.is_none());
     let parse = |policy| {
