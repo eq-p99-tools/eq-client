@@ -34,6 +34,7 @@ from eq_agent_trainer.featurizer import (
     AUTO_ATTACK_DIM,
     DEFAULT_FEATURIZER_CONFIG,
     ENTITY_DIM,
+    FEATURIZER_VERSION,
     GROUP_DIM,
     LOCOMOTION_MODE_DIM,
     POSTURE_DIM,
@@ -566,17 +567,14 @@ def save_policy_weights(
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     cpu_sd = {k: v.detach().cpu() for k, v in model.state_dict().items()}
-    if policy_version is None and featurizer_config is None:
-        payload: Any = cpu_sd
-    else:
-        if policy_version is not None and policy_version < 0:
-            raise ValueError(f"policy_version must be non-negative, got {policy_version}")
-        fcfg = featurizer_config or DEFAULT_FEATURIZER_CONFIG
-        payload = {
-            "policy_version": None if policy_version is None else int(policy_version),
-            "featurizer_config": fcfg.to_dict(),
-            "state_dict": cpu_sd,
-        }
+    if policy_version is not None and policy_version < 0:
+        raise ValueError(f"policy_version must be non-negative, got {policy_version}")
+    fcfg = featurizer_config or DEFAULT_FEATURIZER_CONFIG
+    payload: Any = {
+        "policy_version": None if policy_version is None else int(policy_version),
+        "featurizer_config": fcfg.to_dict(),
+        "state_dict": cpu_sd,
+    }
 
     fd, tmp_name = tempfile.mkstemp(
         dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
@@ -609,10 +607,20 @@ def load_policy_weights(
     path: Path | str,
     *,
     map_location: torch.device | str = "cpu",
+    featurizer_config: FeaturizerConfig | None = None,
 ) -> TacticalPolicyNet:
-    """Safely load and validate a checkpoint using `weights_only=True`."""
+    """Safely load and validate a versioned checkpoint using `weights_only=True`."""
     raw = torch.load(Path(path), map_location=map_location, weights_only=True)
-    state_dict, _ = unpack_policy_checkpoint(raw)
+    state_dict, _, file_fcfg = unpack_policy_checkpoint_metadata(raw)
+    if file_fcfg is None:
+        raise ValueError(
+            f"Checkpoint {path} is missing featurizer_config metadata; "
+            f"featurizer_version={FEATURIZER_VERSION} is required."
+        )
+    if featurizer_config is not None and file_fcfg != featurizer_config:
+        raise ValueError(
+            f"Checkpoint {path} featurizer_config does not match requested featurizer_config"
+        )
     validated = validate_policy_state_dict(model, state_dict)
     model.load_state_dict(validated)
     return model

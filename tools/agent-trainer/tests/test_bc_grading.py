@@ -1498,6 +1498,16 @@ def test_every_head_skips_every_kind_of_left_out_tick(kind: str) -> None:
     ]
     ep = prepare_episode((1, 1, 1), frames, cfg, **{f"{kind}_flags": [t == 4 for t in range(8)]})
     model = TacticalPolicyNet()
+    # Actor heads start at gain=0.01 (near-uniform logits); break symmetry on biases so a
+    # single-tick label flip produces a clear float32 loss change well above rounding noise.
+    with torch.no_grad():
+        for head_lin in (
+            model.locomotion_mode_head,
+            model.auto_attack_head,
+            model.ability_head,
+            model.posture_head,
+        ):
+            head_lin.bias[1] += 0.5
     model.eval()
 
     def _loss_change(head: str, tick: int) -> float:

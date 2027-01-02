@@ -54,6 +54,7 @@ from eq_agent_trainer.featurizer import (
     AUTO_ATTACK_DIM,
     DEFAULT_FEATURIZER_CONFIG,
     ENTITY_DIM,
+    FEATURIZER_VERSION,
     GROUP_DIM,
     LOCOMOTION_MODE_DIM,
     POSTURE_DIM,
@@ -65,6 +66,7 @@ from eq_agent_trainer.featurizer import (
     compute_action_masks,
     decode_actions_to_intent,
     featurize_observation,
+    should_reset_combat_memory,
     target_ptr_changes_target,
 )
 from eq_agent_trainer.model import (
@@ -112,6 +114,7 @@ class _AgentRuntimeState:
     event_ring: EventRingAccumulator
     last_session_id: int
     last_control_epoch: int
+    last_obs: AgentObservation | None = None
     ticks_since_swap: int = 0
 
 
@@ -411,6 +414,11 @@ class PolicyServerEngine:
                 sd_raw, embedded_ver, file_fcfg = unpack_policy_checkpoint_metadata(weights)
                 resolved_ver = embedded_ver if new_version is None else int(new_version)
 
+            if isinstance(weights, (str, Path)) and file_fcfg is None:
+                raise ValueError(
+                    "Checkpoint is missing featurizer_config metadata; "
+                    f"featurizer_version={FEATURIZER_VERSION} is required."
+                )
             if file_fcfg is not None and file_fcfg != self.featurizer_config:
                 raise ValueError(
                     "Checkpoint featurizer_config does not match active server featurizer_config"
@@ -444,7 +452,12 @@ class PolicyServerEngine:
         try:
             raw = torch.load(self._watch_path, map_location="cpu", weights_only=True)
             sd_raw, file_ver, file_fcfg = unpack_policy_checkpoint_metadata(raw)
-            if file_fcfg is not None and file_fcfg != self.featurizer_config:
+            if file_fcfg is None:
+                raise ValueError(
+                    "Watched checkpoint is missing featurizer_config metadata; "
+                    f"featurizer_version={FEATURIZER_VERSION} is required."
+                )
+            if file_fcfg != self.featurizer_config:
                 raise ValueError(
                     "Watched checkpoint featurizer_config does not match active server config"
                 )
@@ -527,7 +540,7 @@ class PolicyServerEngine:
                 continue
 
             epoch_rose = same_session and step.control_epoch > st.last_control_epoch
-            need_reset = (
+            need_hidden_reset = (
                 st is None
                 or step.recurrent_reset
                 or step.episode_reset
@@ -542,18 +555,27 @@ class PolicyServerEngine:
                     last_control_epoch=step.control_epoch,
                 )
                 self._agents[key] = st
-            elif need_reset:
-                st.hidden.zero_()
-                st.event_ring.reset()
-                st.last_session_id = step.session_id
-                st.last_control_epoch = step.control_epoch
+                reset_memory = True
+            else:
+                reset_memory = should_reset_combat_memory(
+                    st.last_obs,
+                    step.obs,
+                    same_session=same_session,
+                    episode_reset=step.episode_reset,
+                    recurrent_reset=bool(step.recurrent_reset or epoch_rose),
+                )
+                if need_hidden_reset:
+                    st.hidden.zero_()
+                    st.last_session_id = step.session_id
+                    st.last_control_epoch = step.control_epoch
 
             feat = featurize_observation(
                 step.obs,
                 event_ring=st.event_ring,
-                reset_event_ring=need_reset,
+                reset_event_ring=reset_memory,
                 config=self.featurizer_config,
             )
+            st.last_obs = step.obs
 
             # A SelfDied row closes the last transition terminally: no action, no reply,
             # and no action rollout step, while still delivering the terminal row to the learner.
@@ -984,15 +1006,24 @@ class AsyncIpcClient:
 def checkpoint_featurizer(
     path: Path | str, saved: FeaturizerConfig | None, requested: FeaturizerConfig | None = None
 ) -> FeaturizerConfig:
-    """Resolve embedded, sibling and legacy settings identically for serving and PPO."""
+    """Resolve and strictly validate checkpoint input metadata (no old-format fallback)."""
     if saved is None:
         sibling = Path(path).with_name("featurizer_config.json")
         if sibling.is_file():
             saved = FeaturizerConfig.load_json(sibling)
-    if requested is not None and saved is not None and saved != requested:
+    if saved is None:
+        raise ValueError(
+            f"Checkpoint {path} is missing featurizer_config metadata; "
+            f"old checkpoints without featurizer_version={FEATURIZER_VERSION} are not supported."
+        )
+    if saved.featurizer_version != FEATURIZER_VERSION:
+        raise ValueError(
+            f"Checkpoint {path} has featurizer_version={saved.featurizer_version}, "
+            f"expected {FEATURIZER_VERSION}."
+        )
+    if requested is not None and saved != requested:
         raise ValueError("Checkpoint featurizer_config does not match requested featurizer_config")
-    # Weights without any saved config predate mask_stuck.
-    return saved or requested or dataclasses.replace(DEFAULT_FEATURIZER_CONFIG, mask_stuck=False)
+    return saved
 
 
 def load_engine_from_checkpoint(

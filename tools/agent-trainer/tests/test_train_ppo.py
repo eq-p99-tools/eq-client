@@ -973,24 +973,23 @@ def test_one_hour_at_ten_hz_keeps_only_one_horizon_and_current_revisions() -> No
     assert counts.kept == math.ceil(36000 / 128)
 
 
-@pytest.mark.parametrize("sibling", [True, False])
+@pytest.mark.parametrize("allow_steer", [False, True])
 def test_greedy_uses_serving_config(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sibling: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, allow_steer: bool
 ) -> None:
     from eq_agent_trainer import train_ppo
     from eq_agent_trainer.featurizer import FeaturizerConfig
     from eq_agent_trainer.ipc_server import load_engine_from_checkpoint
 
-    ckpt = tmp_path / "old.pt"
-    save_policy_weights(TacticalPolicyNet(), ckpt)
-    if sibling:
-        FeaturizerConfig(allow_steer=False).save_json(tmp_path / "featurizer_config.json")
+    ckpt = tmp_path / "model.pt"
+    saved_cfg = FeaturizerConfig(allow_steer=allow_steer, mask_stuck=allow_steer)
+    save_policy_weights(TacticalPolicyNet(), ckpt, policy_version=1, featurizer_config=saved_cfg)
     expected = load_engine_from_checkpoint(ckpt, device="cpu").featurizer_config
 
     async def inspect(server: AsyncIpcServer) -> None:
         assert server.engine.featurizer_config == expected
-        assert expected.allow_steer is not sibling
-        assert expected.mask_stuck is sibling
+        assert expected.allow_steer is allow_steer
+        assert expected.mask_stuck is allow_steer
 
     monkeypatch.setattr(AsyncIpcServer, "serve_forever", inspect)
     train_ppo.main(

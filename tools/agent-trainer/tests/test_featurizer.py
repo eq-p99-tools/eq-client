@@ -514,7 +514,7 @@ def test_label_encoding_and_intent_decoding_roundtrip(tmp_path: Path) -> None:
     cfg_path = tmp_path / "featurizer_config.json"
     FeaturizerConfig().save_json(cfg_path)
     assert cfg_path.exists()
-    assert '"self_dim": 114' in cfg_path.read_text(encoding="utf-8")
+    assert f'"self_dim": {SELF_DIM}' in cfg_path.read_text(encoding="utf-8")
 
 
 def test_compute_action_masks_navmesh_off_masks_navigate_to_goal() -> None:
@@ -689,22 +689,304 @@ def test_stuck_input_blanked_by_default_and_roundtrips_config(tmp_path: Path) ->
         assert FeaturizerConfig.load_json(cfg_path).mask_stuck is flag
 
 
-def test_a_model_saved_before_mask_stuck_keeps_seeing_stuck(tmp_path: Path) -> None:
-    """Models trained with the raw `stuck` input must be served with it."""
-    old = FeaturizerConfig().to_dict()
-    del old["mask_stuck"]
-    assert FeaturizerConfig.from_dict(old).mask_stuck is False
+def test_old_or_mismatched_featurizer_version_checkpoints_are_refused(tmp_path: Path) -> None:
+    """Old checkpoints without the current featurizer_version or dimensions are refused."""
+    from eq_agent_trainer.featurizer import FEATURIZER_VERSION
+    from eq_agent_trainer.model import load_policy_weights, save_policy_weights
 
+    # Missing or old featurizer_version is rejected by FeaturizerConfig.from_dict
+    old_missing_ver = FeaturizerConfig().to_dict()
+    del old_missing_ver["featurizer_version"]
+    with pytest.raises(ValueError, match="featurizer_version"):
+        FeaturizerConfig.from_dict(old_missing_ver)
+
+    old_v1 = {**FeaturizerConfig().to_dict(), "featurizer_version": FEATURIZER_VERSION - 1}
+    with pytest.raises(ValueError, match="featurizer_version"):
+        FeaturizerConfig.from_dict(old_v1)
+
+    bad_dims = {**FeaturizerConfig().to_dict(), "self_dim": SELF_DIM - 1}
+    with pytest.raises(ValueError, match="Incompatible featurizer dimensions"):
+        FeaturizerConfig.from_dict(bad_dims)
+
+    # Bare weights without any featurizer_config are refused by both loaders
     weights = TacticalPolicyNet().state_dict()
-    envelope = {"policy_version": 1, "state_dict": weights}
-    for name, payload, expected in (
-        ("old.pt", {**envelope, "featurizer_config": old}, False),
-        ("bare.pt", weights, False),
-        ("new.pt", {**envelope, "featurizer_config": FeaturizerConfig().to_dict()}, True),
-    ):
-        path = tmp_path / name
-        torch.save(payload, path)
-        engine = load_engine_from_checkpoint(path, device="cpu")
-        assert engine.featurizer_config.mask_stuck is expected, name
+    bare_path = tmp_path / "bare.pt"
+    torch.save(weights, bare_path)
+    with pytest.raises(ValueError, match="featurizer_config"):
+        load_engine_from_checkpoint(bare_path, device="cpu")
+    with pytest.raises(ValueError, match="featurizer_config"):
+        load_policy_weights(TacticalPolicyNet(), bare_path)
+
+    # Old-version envelope is refused
+    old_ckpt = tmp_path / "old_v1.pt"
+    torch.save({"policy_version": 1, "featurizer_config": old_v1, "state_dict": weights}, old_ckpt)
+    with pytest.raises(ValueError, match="featurizer_version"):
+        load_engine_from_checkpoint(old_ckpt, device="cpu")
+
+    # Current version round-trips cleanly with both mask_stuck=True and mask_stuck=False
+    for flag in (True, False):
+        valid_path = tmp_path / f"v{FEATURIZER_VERSION}_{flag}.pt"
+        save_policy_weights(
+            TacticalPolicyNet(),
+            valid_path,
+            policy_version=1,
+            featurizer_config=FeaturizerConfig(mask_stuck=flag),
+        )
+        engine = load_engine_from_checkpoint(valid_path, device="cpu")
+        assert engine.featurizer_config.featurizer_version == FEATURIZER_VERSION
+        assert engine.featurizer_config.mask_stuck is flag
     fresh = load_engine_from_checkpoint(None, device="cpu")
     assert fresh.featurizer_config.mask_stuck is True
+
+
+def test_combat_recency_features_never_seen_cap_reset_and_same_tick_order() -> None:
+    """Verify never-seen encoding, 10 s cap, goal-change persistence, reset causes, and order."""
+    from eq_agent_trainer.contract import (
+        ActionOutcome,
+        ActionOutcomeStage,
+        AgentEvent,
+        GoalDirective,
+    )
+    from eq_agent_trainer.featurizer import EventRingAccumulator, should_reset_combat_memory
+    from tests.synthetic_fixtures import make_actor, make_group_obs
+
+    def _obs(
+        tick_ms: int,
+        *,
+        events: tuple[AgentEvent, ...] = (),
+        outcomes: tuple[ActionOutcome, ...] = (),
+        goal: GoalDirective | None = None,
+        zone: str = "ecommons",
+        admission_id: int = 1,
+        self_posture: str = "Standing",
+        mob_hit_me: bool = False,
+        mob_vel: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ):
+        base = make_group_obs(tick_ms=tick_ms)
+        mob_a = make_actor(
+            spawn_id=501,
+            revision=1,
+            pos=(10.0, 20.0, 0.0),
+            vel=mob_vel,
+            distance=10.0,
+            hp_pct=80,
+            is_hitting_me=mob_hit_me,
+        )
+        mob_b = make_actor(
+            spawn_id=502,
+            revision=1,
+            pos=(20.0, 20.0, 0.0),
+            distance=12.0,
+            hp_pct=60,
+        )
+        return dataclasses.replace(
+            base,
+            zone=zone,
+            admission_id=admission_id,
+            goal=goal or GoalDirective(kind="HoldCamp", x=0.0, y=0.0, z=0.0, role="MainTank"),
+            self_state=dataclasses.replace(
+                base.self_state,
+                pos=(0.0, 20.0, 0.0),
+                vel=(8.0, 0.0, 0.0),
+                level=30,
+                posture=self_posture,
+            ),
+            target=mob_a,
+            nearby=(mob_a, mob_b),
+            events=events,
+            action_outcomes=outcomes,
+        )
+
+    # 1. Start of run: every time feature is "never" (seen=0, age=0), not "long ago"
+    ring = EventRingAccumulator()
+    o0 = _obs(1000, mob_vel=(5.0, 0.0, 0.0))
+    f0 = featurize_observation(o0, event_ring=ring, reset_event_ring=True)
+    assert f0.self_vec[114] == pytest.approx(30.0 / 60.0)  # self_level
+    assert tuple(f0.self_vec[115:118]) == (0.0, 0.0, 0.0)  # npc_hit_group never seen
+    assert f0.self_vec[118] == 1.0 and f0.self_vec[119] == 0.0  # target_held just started
+    assert tuple(f0.self_vec[120:125]) == (0.0, 0.0, 0.0, 0.0, 0.0)  # pending/conf/goal never
+    # Outward velocity > 0 even though player vel=(8,0) is faster than mob vel=(5,0) (closing!)
+    assert f0.entities[0, 46] == pytest.approx(5.0 / 50.0)
+    assert tuple(f0.entities[0, 47:54]) == (0.0,) * 7
+    assert tuple(f0.entities[1, 47:54]) == (0.0,) * 7
+
+    # 2. Same-tick hits in BOTH orders produce identical features; damage shield ignored
+    helper_m = next(m for m in o0.group if m.spawn_id is not None and m.revision is not None)
+    helper_id = int(helper_m.spawn_id)
+    helper_rev = int(helper_m.revision)
+    ev_help = AgentEvent(
+        kind="CombatHit",
+        attacker_id=helper_id,
+        defender_id=502,
+        damage=0,
+        is_melee=True,
+        is_damage_shield=False,
+    )
+    ev_npc = AgentEvent(
+        kind="CombatHit",
+        attacker_id=501,
+        defender_id=helper_id,
+        damage=15,
+        is_melee=True,
+        is_damage_shield=False,
+    )
+    ev_ds = AgentEvent(
+        kind="CombatHit",
+        attacker_id=502,
+        defender_id=helper_id,
+        damage=4,
+        is_melee=False,
+        is_damage_shield=True,
+    )
+    ring_a = EventRingAccumulator()
+    ring_b = EventRingAccumulator()
+    featurize_observation(o0, event_ring=ring_a, reset_event_ring=True)
+    featurize_observation(o0, event_ring=ring_b, reset_event_ring=True)
+    fa = featurize_observation(
+        _obs(1100, events=(ev_help, ev_npc, ev_ds), mob_hit_me=True), event_ring=ring_a
+    )
+    fb = featurize_observation(
+        _obs(1100, events=(ev_ds, ev_npc, ev_help), mob_hit_me=True), event_ring=ring_b
+    )
+    np.testing.assert_array_equal(fa.self_vec, fb.self_vec)
+    np.testing.assert_array_equal(fa.entities, fb.entities)
+    assert tuple(fa.self_vec[115:118]) == (1.0, 0.0, 1.0)  # npc_hit_group seen, age=0, within_2s=1
+    assert tuple(fa.entities[1, 47:50]) == (1.0, 0.0, 1.0)  # helper swung at mob_b (slot 1)
+    assert tuple(fa.entities[0, 52:54]) == (1.0, 0.0)  # mob_a hit_me seen, age=0
+
+    # 3. Goal change does NOT reset combat recency, and starts goal_changed_age at 0
+    o_goal = _obs(
+        1200,
+        goal=GoalDirective(
+            kind="AssistMember",
+            member_spawn_id=helper_id,
+            member_revision=helper_rev,
+            role="MeleeDps",
+        ),
+        outcomes=(
+            ActionOutcome(
+                origin_tick_id=1,
+                head="Target",
+                stage=ActionOutcomeStage(kind="Confirmed", confirmation="TargetChanged"),
+            ),
+        ),
+    )
+    assert not should_reset_combat_memory(
+        _obs(1100), o_goal, same_session=True, episode_reset=True, recurrent_reset=True
+    )
+    fg = featurize_observation(o_goal, event_ring=ring_a, reset_event_ring=False)
+    assert fg.self_vec[115] == 1.0 and fg.self_vec[116] == pytest.approx(0.1 / 10.0)
+    assert fg.self_vec[121] == 1.0 and fg.self_vec[122] == 0.0  # target_confirmed
+    assert fg.self_vec[123] == 1.0 and fg.self_vec[124] == 0.0  # goal_changed just happened
+    assert fg.entities[1, 47] == 1.0 and fg.entities[1, 48] == pytest.approx(0.1 / 10.0)
+    assert fg.entities[1, 50] == 1.0 and fg.entities[1, 51] == pytest.approx(0.1 / 10.0)
+
+    # 4. Times advance smoothly across 2s/5s boundaries and cap at 10 s (never > 1.0)
+    for t_ms in range(1300, 14200, 100):
+        f_step = featurize_observation(_obs(t_ms, goal=o_goal.goal), event_ring=ring_a)
+    assert tuple(f_step.self_vec[115:118]) == (1.0, 1.0, 0.0)
+    assert tuple(f_step.entities[1, 47:50]) == (1.0, 1.0, 0.0)
+    assert tuple(f_step.self_vec[123:125]) == (1.0, 1.0)
+
+    # 5. Gap, zone change, and death ALL reset times cleanly back to "never" (seen=0, age=0)
+    for label, nxt in (
+        ("gap", _obs(19000, goal=o_goal.goal)),
+        ("zone", _obs(14300, goal=o_goal.goal, zone="nro", admission_id=2)),
+        ("death", _obs(14300, goal=o_goal.goal, self_posture="Dead")),
+    ):
+        assert should_reset_combat_memory(_obs(14100, goal=o_goal.goal), nxt), label
+        r_copy = EventRingAccumulator()
+        featurize_observation(o0, event_ring=r_copy, reset_event_ring=True)
+        featurize_observation(_obs(1100, events=(ev_help, ev_npc)), event_ring=r_copy)
+        f_rst = featurize_observation(
+            nxt,
+            event_ring=r_copy,
+            reset_event_ring=should_reset_combat_memory(_obs(1100), nxt),
+        )
+        assert tuple(f_rst.self_vec[115:118]) == (0.0, 0.0, 0.0), label
+        assert tuple(f_rst.self_vec[123:125]) == (0.0, 0.0), label
+        assert tuple(f_rst.entities[1, 47:50]) == (0.0, 0.0, 0.0), label
+
+
+def test_an_answered_consider_no_longer_counts_as_a_pending_target_change() -> None:
+    """Every answer to a `Target` request ends the wait, whatever it confirms."""
+    from eq_agent_trainer.contract import ActionOutcome, ActionOutcomeStage
+    from tests.synthetic_fixtures import make_group_obs
+
+    answers = (
+        ActionOutcomeStage(kind="Confirmed", confirmation="Considered"),
+        ActionOutcomeStage(kind="Confirmed", confirmation="TargetChanged"),
+        ActionOutcomeStage(kind="Failed", feedback="TargetDead"),
+        ActionOutcomeStage(kind="TimedOut"),
+    )
+    for answer in answers:
+        ring = EventRingAccumulator()
+        pending = []
+        for tick_ms, stage in (
+            (1000, None),
+            (1100, ActionOutcomeStage(kind="Sent", command_seq=1)),
+            (1200, answer),
+            (1300, None),
+        ):
+            outcomes = (
+                ()
+                if stage is None
+                else (ActionOutcome(origin_tick_id=5, head="Target", stage=stage),)
+            )
+            ring.update(
+                dataclasses.replace(make_group_obs(tick_ms=tick_ms), action_outcomes=outcomes)
+            )
+            pending.append(ring.self_recency_features(tick_ms)[5])
+        assert pending == [0.0, 1.0, 0.0, 0.0], answer
+        confirmed = answer.confirmation == "TargetChanged"
+        assert ring.self_recency_features(1300)[6] == float(confirmed), answer
+
+
+def test_helper_memory_counts_the_same_members_as_the_target_rule() -> None:
+    """A swing counts only from a member the rule accepts, as in `arbitrate.rs::member`."""
+    from eq_agent_trainer.contract import AgentEvent, GoalDirective
+    from eq_agent_trainer.targeting import TankFocus
+    from tests.synthetic_fixtures import make_actor, make_group_obs
+
+    base = make_group_obs(tick_ms=1000)
+    member = next(m for m in base.group if m.spawn_id is not None and m.revision is not None)
+    mob = make_actor(spawn_id=601, revision=1)
+    seen = make_actor(spawn_id=member.spawn_id, revision=member.revision, kind="Player")
+    own = dataclasses.replace(member, spawn_id=base.self_state.spawn_id, roster_index=5)
+    cases = (
+        ("out of view", member.spawn_id, (), base.group, True),
+        ("alive in view", member.spawn_id, (seen,), base.group, True),
+        (
+            "dead in view",
+            member.spawn_id,
+            (dataclasses.replace(seen, posture="Dead"),),
+            base.group,
+            False,
+        ),
+        (
+            "another revision in view",
+            member.spawn_id,
+            (dataclasses.replace(seen, revision=seen.revision + 1),),
+            base.group,
+            False,
+        ),
+        ("own swing", own.spawn_id, (), (*base.group, own), False),
+    )
+    for label, attacker, actors, group, counts in cases:
+        obs = dataclasses.replace(
+            base,
+            goal=GoalDirective(kind="HoldCamp", x=0.0, y=0.0, z=0.0, role="MainTank"),
+            target=mob,
+            nearby=(mob, *actors),
+            group=group,
+            events=(
+                AgentEvent(
+                    kind="CombatHit", attacker_id=attacker, defender_id=601, damage=5, is_melee=True
+                ),
+            ),
+        )
+        ring, focus = EventRingAccumulator(), TankFocus()
+        ring.update(obs)
+        focus.observe(obs)
+        assert bool(focus.swings) is counts, label
+        assert ring.entity_recency_features((601, 1), 1000)[0] == float(counts), label
